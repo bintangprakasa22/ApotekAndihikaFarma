@@ -542,9 +542,11 @@ export function DashboardPage({ onNavigate, isActive = true }: DashboardPageProp
 
   const syncedMutationRef = useRef(mutationVersion);
   const prevActiveRef = useRef(isActive);
+  const reqIdRef = useRef(0);
 
   const loadDashboard = useCallback(
-    async (silent = false, bypassCache = false) => {
+    async (silent = false, bypassCache = false, retryCount = 0) => {
+      const reqId = ++reqIdRef.current;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -556,14 +558,23 @@ export function DashboardPage({ onNavigate, isActive = true }: DashboardPageProp
           '/api/dashboard',
           bypassCache ? { cache: 'no-store' } : {},
         );
+        if (reqId !== reqIdRef.current) return;
         setData((prev) => stabilizeDashboardData(prev, res));
       } catch (err: unknown) {
+        if (reqId !== reqIdRef.current) return;
+        if (!silent && retryCount < 1) {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          if (reqId !== reqIdRef.current) return;
+          return loadDashboard(silent, true, retryCount + 1);
+        }
         if (!silent) {
           setError(err instanceof Error ? err.message : 'Gagal memuat data dashboard.');
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [apiFetch],

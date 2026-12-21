@@ -108,10 +108,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const cacheEpochRef = useRef(0);
   const profileLoadInFlightRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
 
-  const getToken = useCallback(async (userOverride?: User | null) => {
+  const getToken = useCallback(async (userOverride?: User | null, forceRefresh = false) => {
     const targetUser = userOverride ?? auth.currentUser;
     if (!targetUser) return null;
-    const token = await targetUser.getIdToken();
+    const token = await targetUser.getIdToken(forceRefresh);
     tokenRef.current = token;
     return token;
   }, []);
@@ -158,16 +158,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const startEpoch = cacheEpochRef.current;
 
       const executeRequest = async (): Promise<T> => {
-        const token = (await getToken()) ?? tokenRef.current;
-        const headers = new Headers(options.headers || {});
-        if (token) {
-          headers.set('Authorization', `Bearer ${token}`);
-        }
-        if (options.body && !headers.has('Content-Type')) {
-          headers.set('Content-Type', 'application/json');
+        const doFetch = async (forceRefreshToken: boolean) => {
+          const token = (await getToken(undefined, forceRefreshToken)) ?? tokenRef.current;
+          const headers = new Headers(options.headers || {});
+          if (token) {
+            headers.set('Authorization', `Bearer ${token}`);
+          }
+          if (options.body && !headers.has('Content-Type')) {
+            headers.set('Content-Type', 'application/json');
+          }
+          return fetch(url, { ...options, headers });
+        };
+
+        let response: Response;
+        try {
+          response = await doFetch(false);
+        } catch (netErr) {
+          if (method === 'GET' && !options.signal?.aborted) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+            response = await doFetch(false);
+          } else {
+            throw netErr;
+          }
         }
 
-        const response = await fetch(url, { ...options, headers });
+        // Mobile browsers resuming from background can momentarily hold a stale ID token
+        if (response.status === 401 && auth.currentUser) {
+          response = await doFetch(true);
+        }
+
+        // Retry once on transient cold-start/gateway hiccups for read-only GET calls
+        if (
+          method === 'GET' &&
+          !options.signal?.aborted &&
+          (response.status === 502 || response.status === 503 || response.status === 504)
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          response = await doFetch(false);
+        }
+
         const contentType = response.headers.get('content-type') || '';
         const data = contentType.includes('application/json')
           ? await response.json()

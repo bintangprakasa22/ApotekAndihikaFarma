@@ -94,7 +94,25 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Dashboard stats, 30-day chart, and recent activities
+function parseTimestampSafe(raw: unknown, fallback: Date): Date {
+  if (!raw) return new Date(fallback.getTime());
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? new Date(fallback.getTime()) : new Date(raw.getTime());
+  }
+  const str = String(raw).trim();
+  if (!str) return new Date(fallback.getTime());
+  // Normalize PostgreSQL "YYYY-MM-DD HH:mm:ss" strings to ISO UTC format for cross-runtime safety
+  const normalized =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str) && !/[Z+-]\d{0,2}:?\d{0,2}$/.test(str)
+      ? `${str.replace(' ', 'T')}Z`
+      : str;
+  const parsed = new Date(normalized);
+  if (!Number.isNaN(parsed.getTime())) return parsed;
+  const fallbackParsed = new Date(str);
+  return Number.isNaN(fallbackParsed.getTime()) ? new Date(fallback.getTime()) : fallbackParsed;
+}
+
+// Dashboard stats, 14-day chart, and recent activities
 app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
   try {
     await ensureDatabaseSeeded();
@@ -105,39 +123,132 @@ app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
       .toISOString()
       .slice(0, 10);
 
-    const [statsRow] = await db
-      .select({
-        totalMedicines: sql<number>`count(*)::int`,
-        totalStock: sql<number>`coalesce(sum(${medicines.stock}), 0)::double precision`,
-        outOfStockCount: sql<number>`count(*) filter (where ${medicines.stock} <= 0)::int`,
-        lowStockCount: sql<number>`count(*) filter (where ${medicines.stock} > 0 and ${medicines.stock} <= ${medicines.minStock})::int`,
-        nearExpiryCount: sql<number>`count(*) filter (where ${medicines.nearestExpiredDate} is not null and ${medicines.nearestExpiredDate} <= ${plus90Str} and ${medicines.stock} > 0)::int`,
-      })
-      .from(medicines);
+    const [
+      statsRows,
+      txCountRows,
+      latestMvRows,
+      recentMovements,
+      urgentMedicines,
+      latestTopsis,
+    ] = await Promise.all([
+      db
+        .select({
+          totalMedicines: sql<number>`count(*)::int`,
+          totalStock: sql<number>`coalesce(sum(${medicines.stock}), 0)::double precision`,
+          outOfStockCount: sql<number>`count(*) filter (where ${medicines.stock} <= 0)::int`,
+          lowStockCount: sql<number>`count(*) filter (where ${medicines.stock} > 0 and ${medicines.stock} <= ${medicines.minStock})::int`,
+          nearExpiryCount: sql<number>`count(*) filter (where ${medicines.nearestExpiredDate} is not null and ${medicines.nearestExpiredDate} <= ${plus90Str} and ${medicines.stock} > 0)::int`,
+        })
+        .from(medicines),
+      db.select({ totalTransactions: sql<number>`count(*)::int` }).from(stockMovements),
+      db
+        .select({ maxDate: sql<string | null>`max(${stockMovements.movementDate})` })
+        .from(stockMovements),
+      db
+        .select({
+          id: stockMovements.id,
+          medicineId: stockMovements.medicineId,
+          medicinePlu: medicines.pluCode,
+          medicineName: medicines.name,
+          unit: medicines.unit,
+          movementType: stockMovements.movementType,
+          referenceType: stockMovements.referenceType,
+          quantity: stockMovements.quantity,
+          stockAfter: stockMovements.stockAfter,
+          userName: stockMovements.userName,
+          notes: stockMovements.notes,
+          movementDate: stockMovements.movementDate,
+        })
+        .from(stockMovements)
+        .innerJoin(medicines, eq(stockMovements.medicineId, medicines.id))
+        .orderBy(desc(stockMovements.movementDate), desc(stockMovements.id))
+        .limit(8),
+      db
+        .select({
+          id: medicines.id,
+          pluCode: medicines.pluCode,
+          name: medicines.name,
+          unit: medicines.unit,
+          stock: medicines.stock,
+          minStock: medicines.minStock,
+          nearestExpiredDate: medicines.nearestExpiredDate,
+        })
+        .from(medicines)
+        .where(
+          or(
+            lte(medicines.stock, medicines.minStock),
+            and(
+              sql`${medicines.nearestExpiredDate} is not null`,
+              lte(medicines.nearestExpiredDate, plus90Str),
+            ),
+          ),
+        )
+        .orderBy(asc(medicines.stock), asc(medicines.nearestExpiredDate))
+        .limit(8),
+      db
+        .select({
+          id: topsisRuns.id,
+          title: topsisRuns.title,
+          periodStart: topsisRuns.periodStart,
+          periodEnd: topsisRuns.periodEnd,
+          createdByName: topsisRuns.createdByName,
+          totalAlternatives: topsisRuns.totalAlternatives,
+          createdAt: topsisRuns.createdAt,
+        })
+        .from(topsisRuns)
+        .orderBy(desc(topsisRuns.createdAt))
+        .limit(1)
+        .catch((err) => {
+          console.error('Warning loading latestTopsisRun in GET /api/dashboard:', err);
+          return [];
+        }),
+    ]);
 
-    const [txCountRow] = await db
-      .select({ totalTransactions: sql<number>`count(*)::int` })
-      .from(stockMovements);
+    const statsRow = statsRows[0];
+    const txCountRow = txCountRows[0];
+    const latestMvRow = latestMvRows[0];
 
     // Chart data: 14 hari terakhir berdasarkan tanggal transaksi terbaru di database
     // (otomatis bergeser ke hari ini begitu ada transaksi baru masuk)
-    const [latestMvRow] = await db
-      .select({ maxDate: sql<string | null>`max(${stockMovements.movementDate})` })
-      .from(stockMovements);
-
-    const anchorDate = latestMvRow?.maxDate ? new Date(latestMvRow.maxDate) : today;
+    const anchorDate = parseTimestampSafe(latestMvRow?.maxDate, today);
     anchorDate.setUTCHours(0, 0, 0, 0);
     const since14 = new Date(anchorDate.getTime() - 13 * 24 * 60 * 60 * 1000);
     const until14 = new Date(anchorDate.getTime() + 24 * 60 * 60 * 1000 - 1);
 
-    const mvRows = await db
-      .select({
-        movementType: stockMovements.movementType,
-        quantity: stockMovements.quantity,
-        movementDate: stockMovements.movementDate,
-      })
-      .from(stockMovements)
-      .where(and(gte(stockMovements.movementDate, since14), lte(stockMovements.movementDate, until14)));
+    const [mvRows, topPriorities] = await Promise.all([
+      db
+        .select({
+          movementType: stockMovements.movementType,
+          quantity: stockMovements.quantity,
+          movementDate: stockMovements.movementDate,
+        })
+        .from(stockMovements)
+        .where(
+          and(gte(stockMovements.movementDate, since14), lte(stockMovements.movementDate, until14)),
+        ),
+      latestTopsis.length > 0
+        ? db
+            .select({
+              id: topsisResults.id,
+              rank: topsisResults.rank,
+              medicinePlu: topsisResults.medicinePlu,
+              medicineName: topsisResults.medicineName,
+              unit: topsisResults.unit,
+              rawStock: topsisResults.rawStock,
+              rawSales: topsisResults.rawSales,
+              preferenceValue: topsisResults.preferenceValue,
+              priorityLabel: topsisResults.priorityLabel,
+            })
+            .from(topsisResults)
+            .where(eq(topsisResults.runId, latestTopsis[0].id))
+            .orderBy(asc(topsisResults.rank))
+            .limit(5)
+            .catch((err) => {
+              console.error('Warning loading topPriorities in GET /api/dashboard:', err);
+              return [];
+            })
+        : Promise.resolve([]),
+    ]);
 
     const dailyMap = new Map<string, { date: string; label: string; stockIn: number; stockOut: number }>();
     for (let i = 0; i < 14; i++) {
@@ -148,81 +259,23 @@ app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
     }
 
     for (const mv of mvRows) {
-      const key = new Date(mv.movementDate).toISOString().slice(0, 10);
+      const key = parseTimestampSafe(mv.movementDate, anchorDate).toISOString().slice(0, 10);
       const bucket = dailyMap.get(key);
       if (bucket) {
-        if (mv.movementType === 'in') bucket.stockIn += mv.quantity;
-        else if (mv.movementType === 'out') bucket.stockOut += mv.quantity;
+        const qty = Number(mv.quantity) || 0;
+        if (mv.movementType === 'in') bucket.stockIn += qty;
+        else if (mv.movementType === 'out') bucket.stockOut += qty;
       }
-    }
-
-    const recentMovements = await db
-      .select({
-        id: stockMovements.id,
-        medicineId: stockMovements.medicineId,
-        medicinePlu: medicines.pluCode,
-        medicineName: medicines.name,
-        unit: medicines.unit,
-        movementType: stockMovements.movementType,
-        referenceType: stockMovements.referenceType,
-        quantity: stockMovements.quantity,
-        stockAfter: stockMovements.stockAfter,
-        userName: stockMovements.userName,
-        notes: stockMovements.notes,
-        movementDate: stockMovements.movementDate,
-      })
-      .from(stockMovements)
-      .innerJoin(medicines, eq(stockMovements.medicineId, medicines.id))
-      .orderBy(desc(stockMovements.movementDate), desc(stockMovements.id))
-      .limit(8);
-
-    const urgentMedicines = await db
-      .select({
-        id: medicines.id,
-        pluCode: medicines.pluCode,
-        name: medicines.name,
-        unit: medicines.unit,
-        stock: medicines.stock,
-        minStock: medicines.minStock,
-        nearestExpiredDate: medicines.nearestExpiredDate,
-      })
-      .from(medicines)
-      .where(
-        or(
-          lte(medicines.stock, medicines.minStock),
-          and(
-            sql`${medicines.nearestExpiredDate} is not null`,
-            lte(medicines.nearestExpiredDate, plus90Str),
-          ),
-        ),
-      )
-      .orderBy(asc(medicines.stock), asc(medicines.nearestExpiredDate))
-      .limit(8);
-
-    const latestTopsis = await db
-      .select()
-      .from(topsisRuns)
-      .orderBy(desc(topsisRuns.createdAt))
-      .limit(1);
-
-    let topPriorities: (typeof topsisResults.$inferSelect)[] = [];
-    if (latestTopsis.length > 0) {
-      topPriorities = await db
-        .select()
-        .from(topsisResults)
-        .where(eq(topsisResults.runId, latestTopsis[0].id))
-        .orderBy(asc(topsisResults.rank))
-        .limit(5);
     }
 
     res.json({
       stats: {
-        totalMedicines: statsRow?.totalMedicines ?? 0,
-        totalStock: Math.round((statsRow?.totalStock ?? 0) * 100) / 100,
-        lowStockCount: statsRow?.lowStockCount ?? 0,
-        outOfStockCount: statsRow?.outOfStockCount ?? 0,
-        nearExpiryCount: statsRow?.nearExpiryCount ?? 0,
-        totalTransactions: txCountRow?.totalTransactions ?? 0,
+        totalMedicines: Number(statsRow?.totalMedicines ?? 0),
+        totalStock: Math.round(Number(statsRow?.totalStock ?? 0) * 100) / 100,
+        lowStockCount: Number(statsRow?.lowStockCount ?? 0),
+        outOfStockCount: Number(statsRow?.outOfStockCount ?? 0),
+        nearExpiryCount: Number(statsRow?.nearExpiryCount ?? 0),
+        totalTransactions: Number(txCountRow?.totalTransactions ?? 0),
       },
       today: todayStr,
       chartData: Array.from(dailyMap.values()),
@@ -1454,21 +1507,110 @@ app.get('/api/topsis/runs', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
+function isUndefinedColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; cause?: { code?: unknown }; message?: unknown };
+  if (e.code === '42703' || e.cause?.code === '42703') return true;
+  return /column .* does not exist/i.test(String(e.message || ''));
+}
+
+async function queryTopsisResultsCompat(runId: number, search = '') {
+  const conditions = [eq(topsisResults.runId, runId)];
+  if (search) {
+    conditions.push(
+      or(
+        ilike(topsisResults.medicineName, `%${search}%`),
+        ilike(topsisResults.medicinePlu, `%${search}%`),
+      )!,
+    );
+  }
+  const whereClause = and(...conditions);
+
+  try {
+    return await db
+      .select()
+      .from(topsisResults)
+      .where(whereClause)
+      .orderBy(asc(topsisResults.rank));
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) throw err;
+    console.warn('Falling back to core K1-K5 columns for topsis_results (K6-K10 migration pending).');
+    const legacyRows = await db
+      .select({
+        id: topsisResults.id,
+        runId: topsisResults.runId,
+        medicineId: topsisResults.medicineId,
+        medicinePlu: topsisResults.medicinePlu,
+        medicineName: topsisResults.medicineName,
+        unit: topsisResults.unit,
+        rawSales: topsisResults.rawSales,
+        rawStock: topsisResults.rawStock,
+        rawLeadTime: topsisResults.rawLeadTime,
+        rawExpiryMonths: topsisResults.rawExpiryMonths,
+        rawPurchasePrice: topsisResults.rawPurchasePrice,
+        scoreK1: topsisResults.scoreK1,
+        scoreK2: topsisResults.scoreK2,
+        scoreK3: topsisResults.scoreK3,
+        scoreK4: topsisResults.scoreK4,
+        scoreK5: topsisResults.scoreK5,
+        normK1: topsisResults.normK1,
+        normK2: topsisResults.normK2,
+        normK3: topsisResults.normK3,
+        normK4: topsisResults.normK4,
+        normK5: topsisResults.normK5,
+        weightedK1: topsisResults.weightedK1,
+        weightedK2: topsisResults.weightedK2,
+        weightedK3: topsisResults.weightedK3,
+        weightedK4: topsisResults.weightedK4,
+        weightedK5: topsisResults.weightedK5,
+        distancePositive: topsisResults.distancePositive,
+        distanceNegative: topsisResults.distanceNegative,
+        preferenceValue: topsisResults.preferenceValue,
+        rank: topsisResults.rank,
+        priorityLabel: topsisResults.priorityLabel,
+      })
+      .from(topsisResults)
+      .where(whereClause)
+      .orderBy(asc(topsisResults.rank));
+
+    return legacyRows.map((row) => ({
+      ...row,
+      rawStockRatio: 0,
+      rawTxFrequency: 0,
+      rawMarginPercent: 0,
+      rawCategoryCriticality: 1,
+      rawSalesValue: 0,
+      scoreK6: 1,
+      scoreK7: 1,
+      scoreK8: 1,
+      scoreK9: 1,
+      scoreK10: 1,
+      normK6: 0,
+      normK7: 0,
+      normK8: 0,
+      normK9: 0,
+      normK10: 0,
+      weightedK6: 0,
+      weightedK7: 0,
+      weightedK8: 0,
+      weightedK9: 0,
+      weightedK10: 0,
+    }));
+  }
+}
+
 app.get('/api/topsis/runs/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: 'ID run tidak valid.' });
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID run tidak valid.' });
 
-    const runRows = await db.select().from(topsisRuns).where(eq(topsisRuns.id, id)).limit(1);
+    const [runRows, results] = await Promise.all([
+      db.select().from(topsisRuns).where(eq(topsisRuns.id, id)).limit(1),
+      queryTopsisResultsCompat(id),
+    ]);
     if (runRows.length === 0) return res.status(404).json({ error: 'Riwayat TOPSIS tidak ditemukan.' });
 
     const run = runRows[0];
-    const results = await db
-      .select()
-      .from(topsisResults)
-      .where(eq(topsisResults.runId, id))
-      .orderBy(asc(topsisResults.rank));
-
     const divisors = {} as Record<TopsisCriterionCode, number>;
     for (const code of TOPSIS_CRITERIA_CODES) {
       const key = `score${code}` as keyof (typeof results)[number];
@@ -1662,20 +1804,7 @@ app.get('/api/reports/:type', requireAuth, async (req: AuthRequest, res) => {
       if (!targetRunId) return res.json({ type, run: null, rows: [] });
 
       const [run] = await db.select().from(topsisRuns).where(eq(topsisRuns.id, targetRunId)).limit(1);
-      const conditions = [eq(topsisResults.runId, targetRunId)];
-      if (search) {
-        conditions.push(
-          or(
-            ilike(topsisResults.medicineName, `%${search}%`),
-            ilike(topsisResults.medicinePlu, `%${search}%`),
-          )!,
-        );
-      }
-      const rows = await db
-        .select()
-        .from(topsisResults)
-        .where(and(...conditions))
-        .orderBy(asc(topsisResults.rank));
+      const rows = await queryTopsisResultsCompat(targetRunId, search);
 
       return res.json({ type, run: run ?? null, rows });
     }

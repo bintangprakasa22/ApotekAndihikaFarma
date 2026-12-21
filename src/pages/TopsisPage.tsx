@@ -240,23 +240,32 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   }, [apiFetch, getCached, periodStart, periodEnd, candidateMode, candidateSearch]);
 
   const loadRunDetail = useCallback(
-    async (runId: number) => {
+    async (runId: number, silent = false, retryCount = 0): Promise<void> => {
       const url = `/api/topsis/runs/${runId}`;
       const cached = getCached<TopsisRunDetail>(url);
-      if (cached) {
+      if (cached && retryCount === 0) {
         setActiveDetail(cached);
         setLoadingDetail(false);
         return;
       }
       setLoadingDetail(true);
       try {
-        const detail = await apiFetch<TopsisRunDetail>(url);
+        const detail = await apiFetch<TopsisRunDetail>(
+          url,
+          retryCount > 0 ? { cache: 'no-store' } : {},
+        );
         setActiveDetail(detail);
       } catch (err: unknown) {
-        setFeedback({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Gagal memuat detail TOPSIS.',
-        });
+        if (retryCount < 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          return loadRunDetail(runId, silent, retryCount + 1);
+        }
+        if (!silent) {
+          setFeedback({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'Gagal memuat detail TOPSIS.',
+          });
+        }
       } finally {
         setLoadingDetail(false);
       }
@@ -272,7 +281,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
         setLoadingRuns(false);
         if (autoOpenLatest && cached.length > 0 && !autoOpenedRef.current) {
           autoOpenedRef.current = true;
-          await loadRunDetail(cached[0].id);
+          await loadRunDetail(cached[0].id, true);
         }
         return;
       }
@@ -282,7 +291,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
         setRuns(list);
         if (autoOpenLatest && list.length > 0 && !autoOpenedRef.current) {
           autoOpenedRef.current = true;
-          await loadRunDetail(list[0].id);
+          await loadRunDetail(list[0].id, true);
         }
       } catch {
         // ignore
