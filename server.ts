@@ -21,12 +21,21 @@ import { AuthRequest, requireAuth, requireRole } from './src/middleware/auth.ts'
 import {
   calculateTopsis,
   DEFAULT_TOPSIS_CRITERIA,
+  getCategoryCriticalityScore,
   scoreK1Sales,
   scoreK2Stock,
   scoreK3LeadTime,
   scoreK4ExpiryMonths,
   scoreK5PurchasePrice,
+  scoreK6StockRatio,
+  scoreK7TxFrequency,
+  scoreK8MarginPercent,
+  scoreK9CategoryCriticality,
+  scoreK10SalesValue,
+  sortCriteriaByCode,
+  TOPSIS_CRITERIA_CODES,
   TopsisCandidateInput,
+  TopsisCriterionCode,
   TopsisCriterionConfig,
 } from './src/lib/topsis.ts';
 import { processStockIn, processStockOut } from './src/services/inventory.ts';
@@ -34,6 +43,32 @@ import { recordAuditLog, syncMedicineNotifications } from './src/services/alerts
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+const VALID_CRITERIA_SET = new Set<string>(TOPSIS_CRITERIA_CODES);
+
+function parseDateBoundary(raw: unknown, endOfDay: boolean): Date | null {
+  const str = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+  const d = new Date(`${str}T${endOfDay ? '23:59:59' : '00:00:00'}`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function parseOptionalPositiveInt(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function toFiniteNumber(raw: unknown, fallback = 0): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function toOptionalScore(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n) : undefined;
+}
 
 // Health check (no eager DB probe)
 app.get('/api/health', (_req, res) => {
@@ -84,9 +119,16 @@ app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
       .select({ totalTransactions: sql<number>`count(*)::int` })
       .from(stockMovements);
 
-    // Chart data: 14 hari terakhir
-    const since14 = new Date(today.getTime() - 13 * 24 * 60 * 60 * 1000);
-    since14.setHours(0, 0, 0, 0);
+    // Chart data: 14 hari terakhir berdasarkan tanggal transaksi terbaru di database
+    // (otomatis bergeser ke hari ini begitu ada transaksi baru masuk)
+    const [latestMvRow] = await db
+      .select({ maxDate: sql<string | null>`max(${stockMovements.movementDate})` })
+      .from(stockMovements);
+
+    const anchorDate = latestMvRow?.maxDate ? new Date(latestMvRow.maxDate) : today;
+    anchorDate.setUTCHours(0, 0, 0, 0);
+    const since14 = new Date(anchorDate.getTime() - 13 * 24 * 60 * 60 * 1000);
+    const until14 = new Date(anchorDate.getTime() + 24 * 60 * 60 * 1000 - 1);
 
     const mvRows = await db
       .select({
@@ -95,13 +137,13 @@ app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
         movementDate: stockMovements.movementDate,
       })
       .from(stockMovements)
-      .where(gte(stockMovements.movementDate, since14));
+      .where(and(gte(stockMovements.movementDate, since14), lte(stockMovements.movementDate, until14)));
 
     const dailyMap = new Map<string, { date: string; label: string; stockIn: number; stockOut: number }>();
     for (let i = 0; i < 14; i++) {
       const d = new Date(since14.getTime() + i * 24 * 60 * 60 * 1000);
       const key = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+      const label = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'UTC' });
       dailyMap.set(key, { date: key, label, stockIn: 0, stockOut: 0 });
     }
 
@@ -274,6 +316,17 @@ app.put('/api/categories/:id', requireAuth, async (req: AuthRequest, res) => {
       .returning();
 
     if (!updated) return res.status(404).json({ error: 'Kategori tidak ditemukan.' });
+
+    await recordAuditLog({
+      userUid: req.profile!.uid,
+      userEmail: req.profile!.email,
+      userRole: req.profile!.role,
+      action: 'UPDATE_CATEGORY',
+      entityType: 'category',
+      entityId: updated.id,
+      details: { code, name },
+    });
+
     res.json(updated);
   } catch (error) {
     console.error('Error in PUT /api/categories/:id:', error);
@@ -388,6 +441,17 @@ app.put('/api/suppliers/:id', requireAuth, async (req: AuthRequest, res) => {
       .returning();
 
     if (!updated) return res.status(404).json({ error: 'Supplier tidak ditemukan.' });
+
+    await recordAuditLog({
+      userUid: req.profile!.uid,
+      userEmail: req.profile!.email,
+      userRole: req.profile!.role,
+      action: 'UPDATE_SUPPLIER',
+      entityType: 'supplier',
+      entityId: updated.id,
+      details: { name, leadTimeDays: updated.leadTimeDays },
+    });
+
     res.json(updated);
   } catch (error) {
     console.error('Error in PUT /api/suppliers/:id:', error);
@@ -402,6 +466,16 @@ app.delete('/api/suppliers/:id', requireAuth, async (req: AuthRequest, res) => {
 
     const [deleted] = await db.delete(suppliers).where(eq(suppliers.id, id)).returning();
     if (!deleted) return res.status(404).json({ error: 'Supplier tidak ditemukan.' });
+
+    await recordAuditLog({
+      userUid: req.profile!.uid,
+      userEmail: req.profile!.email,
+      userRole: req.profile!.role,
+      action: 'DELETE_SUPPLIER',
+      entityType: 'supplier',
+      entityId: id,
+      details: { name: deleted.name },
+    });
 
     res.json({ deleted: true });
   } catch (error) {
@@ -533,21 +607,35 @@ app.post('/api/medicines', requireAuth, async (req: AuthRequest, res) => {
   try {
     const pluCode = String(req.body.pluCode || '').trim().toUpperCase();
     const name = String(req.body.name || '').trim();
-    const categoryId = req.body.categoryId ? Number(req.body.categoryId) : null;
-    const supplierId = req.body.supplierId ? Number(req.body.supplierId) : null;
+    const categoryId = parseOptionalPositiveInt(req.body.categoryId);
+    const supplierId = parseOptionalPositiveInt(req.body.supplierId);
     const unit = String(req.body.unit || 'TABLET').trim().toUpperCase();
     const purchasePrice = Number(req.body.purchasePrice ?? 0);
     const sellingPrice = Number(req.body.sellingPrice ?? 0);
     const prescriptionPrice = Number(req.body.prescriptionPrice ?? sellingPrice);
     const stock = Number(req.body.stock ?? 0);
     const minStock = Number(req.body.minStock ?? 10);
-    const nearestExpiredDate = req.body.nearestExpiredDate ? String(req.body.nearestExpiredDate) : null;
+    const nearestExpiredDate =
+      req.body.nearestExpiredDate && /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.nearestExpiredDate))
+        ? String(req.body.nearestExpiredDate)
+        : null;
 
     if (!pluCode || !name) {
       return res.status(400).json({ error: 'Kode obat (PLU) dan nama obat wajib diisi.' });
     }
-    if (stock < 0 || minStock < 0 || purchasePrice < 0 || sellingPrice < 0) {
-      return res.status(400).json({ error: 'Nilai stok dan harga tidak boleh negatif.' });
+    if (
+      !Number.isFinite(stock) ||
+      !Number.isFinite(minStock) ||
+      !Number.isFinite(purchasePrice) ||
+      !Number.isFinite(sellingPrice) ||
+      !Number.isFinite(prescriptionPrice) ||
+      stock < 0 ||
+      minStock < 0 ||
+      purchasePrice < 0 ||
+      sellingPrice < 0 ||
+      prescriptionPrice < 0
+    ) {
+      return res.status(400).json({ error: 'Nilai stok dan harga harus angka valid dan tidak boleh negatif.' });
     }
 
     const created = await db.transaction(async (tx) => {
@@ -601,10 +689,12 @@ app.post('/api/medicines', requireAuth, async (req: AuthRequest, res) => {
         });
 
         if (!nearestExpiredDate) {
-          await tx
+          const [updatedMed] = await tx
             .update(medicines)
             .set({ nearestExpiredDate: expDate })
-            .where(eq(medicines.id, med.id));
+            .where(eq(medicines.id, med.id))
+            .returning();
+          return updatedMed ?? med;
         }
       }
 
@@ -640,20 +730,32 @@ app.put('/api/medicines/:id', requireAuth, async (req: AuthRequest, res) => {
 
     const pluCode = String(req.body.pluCode || '').trim().toUpperCase();
     const name = String(req.body.name || '').trim();
-    const categoryId = req.body.categoryId ? Number(req.body.categoryId) : null;
-    const supplierId = req.body.supplierId ? Number(req.body.supplierId) : null;
+    const categoryId = parseOptionalPositiveInt(req.body.categoryId);
+    const supplierId = parseOptionalPositiveInt(req.body.supplierId);
     const unit = String(req.body.unit || 'TABLET').trim().toUpperCase();
     const purchasePrice = Number(req.body.purchasePrice ?? 0);
     const sellingPrice = Number(req.body.sellingPrice ?? 0);
     const prescriptionPrice = Number(req.body.prescriptionPrice ?? sellingPrice);
     const minStock = Number(req.body.minStock ?? 10);
-    const nearestExpiredDate = req.body.nearestExpiredDate ? String(req.body.nearestExpiredDate) : null;
+    const nearestExpiredDate =
+      req.body.nearestExpiredDate && /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.nearestExpiredDate))
+        ? String(req.body.nearestExpiredDate)
+        : null;
 
     if (!pluCode || !name) {
       return res.status(400).json({ error: 'Kode obat dan nama obat wajib diisi.' });
     }
-    if (minStock < 0 || purchasePrice < 0 || sellingPrice < 0) {
-      return res.status(400).json({ error: 'Nilai harga dan stok minimum tidak boleh negatif.' });
+    if (
+      !Number.isFinite(minStock) ||
+      !Number.isFinite(purchasePrice) ||
+      !Number.isFinite(sellingPrice) ||
+      !Number.isFinite(prescriptionPrice) ||
+      minStock < 0 ||
+      purchasePrice < 0 ||
+      sellingPrice < 0 ||
+      prescriptionPrice < 0
+    ) {
+      return res.status(400).json({ error: 'Nilai harga dan stok minimum harus angka valid dan tidak boleh negatif.' });
     }
 
     const [updated] = await db
@@ -745,10 +847,12 @@ app.get('/api/stock-movements', requireAuth, async (req: AuthRequest, res) => {
       );
     }
     if (startDate) {
-      conditions.push(gte(stockMovements.movementDate, new Date(`${startDate}T00:00:00`)));
+      const parsedStart = parseDateBoundary(startDate, false);
+      if (parsedStart) conditions.push(gte(stockMovements.movementDate, parsedStart));
     }
     if (endDate) {
-      conditions.push(lte(stockMovements.movementDate, new Date(`${endDate}T23:59:59`)));
+      const parsedEnd = parseDateBoundary(endDate, true);
+      if (parsedEnd) conditions.push(lte(stockMovements.movementDate, parsedEnd));
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -939,7 +1043,7 @@ app.post('/api/notifications/read-all', requireAuth, async (_req: AuthRequest, r
 app.get('/api/topsis/criteria', requireAuth, async (_req: AuthRequest, res) => {
   try {
     await ensureDatabaseSeeded();
-    const rows = await db.select().from(topsisCriteria).orderBy(asc(topsisCriteria.code));
+    const rows = sortCriteriaByCode(await db.select().from(topsisCriteria));
     res.json(rows);
   } catch (error) {
     console.error('Error in GET /api/topsis/criteria:', error);
@@ -955,16 +1059,27 @@ app.put('/api/topsis/criteria', requireAuth, requireRole('admin'), async (req: A
       return res.status(400).json({ error: 'Data kriteria tidak valid.' });
     }
 
+    const validated: { code: string; weight: number }[] = [];
     for (const item of items) {
-      const weight = Number(item.weight);
-      if (!item.code || !Number.isFinite(weight) || weight <= 0) {
-        return res.status(400).json({ error: `Bobot untuk ${item.code} harus lebih dari 0.` });
+      const code = String(item?.code || '').trim().toUpperCase();
+      const weight = Number(item?.weight);
+      if (!VALID_CRITERIA_SET.has(code)) {
+        return res.status(400).json({ error: `Kode kriteria tidak valid: ${code || '(kosong)'}.` });
       }
-      await db
-        .update(topsisCriteria)
-        .set({ weight, updatedAt: new Date() })
-        .where(eq(topsisCriteria.code, String(item.code)));
+      if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+        return res.status(400).json({ error: `Bobot untuk ${code} harus angka antara 1 hingga 100.` });
+      }
+      validated.push({ code, weight });
     }
+
+    await db.transaction(async (tx) => {
+      for (const entry of validated) {
+        await tx
+          .update(topsisCriteria)
+          .set({ weight: entry.weight, updatedAt: new Date() })
+          .where(eq(topsisCriteria.code, entry.code));
+      }
+    });
 
     await recordAuditLog({
       userUid: req.profile!.uid,
@@ -975,7 +1090,7 @@ app.put('/api/topsis/criteria', requireAuth, requireRole('admin'), async (req: A
       details: { criteria: items },
     });
 
-    const updated = await db.select().from(topsisCriteria).orderBy(asc(topsisCriteria.code));
+    const updated = sortCriteriaByCode(await db.select().from(topsisCriteria));
     res.json(updated);
   } catch (error) {
     console.error('Error in PUT /api/topsis/criteria:', error);
@@ -988,35 +1103,46 @@ app.get('/api/topsis/candidates', requireAuth, async (req: AuthRequest, res) => 
     await ensureDatabaseSeeded();
 
     const now = new Date();
-    const defaultStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+    const [latestMvRow] = await db
+      .select({ maxDate: sql<string | null>`max(${stockMovements.movementDate})` })
+      .from(stockMovements);
+    const anchor = latestMvRow?.maxDate ? new Date(latestMvRow.maxDate) : now;
+    const defaultEnd = anchor.toISOString().slice(0, 10);
+    const defaultStart = new Date(anchor.getTime() - 29 * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
-    const defaultEnd = now.toISOString().slice(0, 10);
 
-    const periodStart = String(req.query.periodStart || defaultStart);
-    const periodEnd = String(req.query.periodEnd || defaultEnd);
+    const periodStart = req.query.periodStart ? String(req.query.periodStart) : defaultStart;
+    const periodEnd = req.query.periodEnd ? String(req.query.periodEnd) : defaultEnd;
     const search = String(req.query.search || '').trim();
     const categoryId = req.query.categoryId ? Number(req.query.categoryId) : null;
     const mode = String(req.query.mode || 'featured'); // 'featured' | 'critical' | 'search'
     const limit = Math.min(80, Math.max(5, Number(req.query.limit || 25)));
 
-    // Agregasi penjualan pada periode yang dipilih
+    const startBoundary = parseDateBoundary(periodStart, false) ?? parseDateBoundary(defaultStart, false)!;
+    const endBoundary = parseDateBoundary(periodEnd, true) ?? parseDateBoundary(defaultEnd, true)!;
+    const effectivePeriodStart = startBoundary.toISOString().slice(0, 10);
+    const effectivePeriodEnd = endBoundary.toISOString().slice(0, 10);
+
+    // Agregasi penjualan & frekuensi transaksi keluar pada periode yang dipilih
     const salesAgg = await db
       .select({
         medicineId: stockMovements.medicineId,
         totalOut: sql<number>`coalesce(sum(${stockMovements.quantity}), 0)::double precision`,
+        txCount: sql<number>`count(*)::int`,
       })
       .from(stockMovements)
       .where(
         and(
           eq(stockMovements.movementType, 'out'),
-          gte(stockMovements.movementDate, new Date(`${periodStart}T00:00:00`)),
-          lte(stockMovements.movementDate, new Date(`${periodEnd}T23:59:59`)),
+          gte(stockMovements.movementDate, startBoundary),
+          lte(stockMovements.movementDate, endBoundary),
         ),
       )
       .groupBy(stockMovements.medicineId);
 
     const salesMap = new Map(salesAgg.map((r) => [r.medicineId, r.totalOut]));
+    const txCountMap = new Map(salesAgg.map((r) => [r.medicineId, r.txCount]));
 
     const conditions = [];
     if (search) {
@@ -1051,6 +1177,7 @@ app.get('/api/topsis/candidates', requireAuth, async (req: AuthRequest, res) => 
         nearestExpiredDate: medicines.nearestExpiredDate,
         leadTimeDays: suppliers.leadTimeDays,
         supplierName: suppliers.name,
+        categoryCode: categories.code,
         categoryName: categories.name,
       })
       .from(medicines)
@@ -1076,6 +1203,16 @@ app.get('/api/topsis/candidates', requireAuth, async (req: AuthRequest, res) => 
       const isEstimatedPrice = m.purchasePrice <= 0;
       const rawPurchasePrice =
         m.purchasePrice > 0 ? m.purchasePrice : Math.round(m.sellingPrice * 0.78);
+      const rawStockRatio = Number(((m.stock / Math.max(1, m.minStock)) * 100).toFixed(2));
+      const rawTxFrequency = txCountMap.get(m.id) || 0;
+      const rawMarginPercent =
+        m.sellingPrice > 0
+          ? Number((((m.sellingPrice - rawPurchasePrice) / m.sellingPrice) * 100).toFixed(2))
+          : 0;
+      const rawCategoryCriticality = getCategoryCriticalityScore(m.categoryCode);
+      const rawSalesValue = Number(
+        (rawSales * Math.max(0, m.sellingPrice > 0 ? m.sellingPrice : rawPurchasePrice)).toFixed(2),
+      );
 
       return {
         medicineId: m.id,
@@ -1089,19 +1226,29 @@ app.get('/api/topsis/candidates', requireAuth, async (req: AuthRequest, res) => 
         rawLeadTime,
         rawExpiryMonths,
         rawPurchasePrice,
+        rawStockRatio,
+        rawTxFrequency,
+        rawMarginPercent,
+        rawCategoryCriticality,
+        rawSalesValue,
         isEstimatedPrice,
         scoreK1: scoreK1Sales(rawSales),
         scoreK2: scoreK2Stock(rawStock),
         scoreK3: scoreK3LeadTime(rawLeadTime),
         scoreK4: scoreK4ExpiryMonths(rawExpiryMonths),
         scoreK5: scoreK5PurchasePrice(rawPurchasePrice),
+        scoreK6: scoreK6StockRatio(rawStockRatio),
+        scoreK7: scoreK7TxFrequency(rawTxFrequency),
+        scoreK8: scoreK8MarginPercent(rawMarginPercent),
+        scoreK9: scoreK9CategoryCriticality(rawCategoryCriticality),
+        scoreK10: scoreK10SalesValue(rawSalesValue),
       };
     });
 
     // Sort by highest sales + lowest stock so most relevant appear first
     candidates.sort((a, b) => b.rawSales - a.rawSales || a.rawStock - b.rawStock);
 
-    res.json({ periodStart, periodEnd, candidates });
+    res.json({ periodStart: effectivePeriodStart, periodEnd: effectivePeriodEnd, candidates });
   } catch (error) {
     console.error('Error in GET /api/topsis/candidates:', error);
     res.status(500).json({ error: 'Gagal memuat kandidat obat untuk TOPSIS.' });
@@ -1124,35 +1271,64 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
       });
     }
 
-    const dbCriteria = await db.select().from(topsisCriteria).orderBy(asc(topsisCriteria.code));
-    const criteriaConfigs: TopsisCriterionConfig[] =
-      dbCriteria.length === 5
-        ? dbCriteria.map((c) => ({
-            code: c.code as TopsisCriterionConfig['code'],
-            name: c.name,
-            originalType: c.originalType as 'benefit' | 'cost',
-            calculationType: c.calculationType as 'benefit' | 'cost',
-            weight: c.weight,
-            description: c.description,
-          }))
-        : DEFAULT_TOPSIS_CRITERIA;
+    const dbCriteria = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const dbCriteriaMap = new Map(
+      dbCriteria.map((c) => [
+        c.code as TopsisCriterionCode,
+        {
+          code: c.code as TopsisCriterionCode,
+          name: c.name,
+          originalType: c.originalType as 'benefit' | 'cost',
+          calculationType: c.calculationType as 'benefit' | 'cost',
+          weight: c.weight,
+          description: c.description,
+        },
+      ]),
+    );
+    const criteriaConfigs: TopsisCriterionConfig[] = DEFAULT_TOPSIS_CRITERIA.map(
+      (def) => dbCriteriaMap.get(def.code) || def,
+    );
 
-    const candidates: TopsisCandidateInput[] = rawCandidates.map((c: Record<string, unknown>) => ({
-      medicineId: Number(c.medicineId),
-      medicinePlu: String(c.medicinePlu || ''),
-      medicineName: String(c.medicineName || ''),
-      unit: String(c.unit || 'TABLET'),
-      rawSales: Number(c.rawSales ?? 0),
-      rawStock: Number(c.rawStock ?? 0),
-      rawLeadTime: Number(c.rawLeadTime ?? 2),
-      rawExpiryMonths: Number(c.rawExpiryMonths ?? 12),
-      rawPurchasePrice: Number(c.rawPurchasePrice ?? 0),
-      overrideK1: c.overrideK1 ? Number(c.overrideK1) : undefined,
-      overrideK2: c.overrideK2 ? Number(c.overrideK2) : undefined,
-      overrideK3: c.overrideK3 ? Number(c.overrideK3) : undefined,
-      overrideK4: c.overrideK4 ? Number(c.overrideK4) : undefined,
-      overrideK5: c.overrideK5 ? Number(c.overrideK5) : undefined,
-    }));
+    const seenMedIds = new Set<number>();
+    const candidates: TopsisCandidateInput[] = [];
+    for (const raw of rawCandidates) {
+      const c = (raw || {}) as Record<string, unknown>;
+      const medId = Number(c.medicineId);
+      if (!Number.isInteger(medId) || medId <= 0 || seenMedIds.has(medId)) continue;
+      seenMedIds.add(medId);
+      candidates.push({
+        medicineId: medId,
+        medicinePlu: String(c.medicinePlu || '').trim(),
+        medicineName: String(c.medicineName || '').trim(),
+        unit: String(c.unit || 'TABLET').trim(),
+        rawSales: Math.max(0, toFiniteNumber(c.rawSales, 0)),
+        rawStock: Math.max(0, toFiniteNumber(c.rawStock, 0)),
+        rawLeadTime: Math.max(0, toFiniteNumber(c.rawLeadTime, 2)),
+        rawExpiryMonths: Math.max(0, toFiniteNumber(c.rawExpiryMonths, 12)),
+        rawPurchasePrice: Math.max(0, toFiniteNumber(c.rawPurchasePrice, 0)),
+        rawStockRatio: Math.max(0, toFiniteNumber(c.rawStockRatio, 0)),
+        rawTxFrequency: Math.max(0, toFiniteNumber(c.rawTxFrequency, 0)),
+        rawMarginPercent: toFiniteNumber(c.rawMarginPercent, 0),
+        rawCategoryCriticality: Math.max(1, Math.min(5, Math.round(toFiniteNumber(c.rawCategoryCriticality, 1)))),
+        rawSalesValue: Math.max(0, toFiniteNumber(c.rawSalesValue, 0)),
+        overrideK1: toOptionalScore(c.overrideK1),
+        overrideK2: toOptionalScore(c.overrideK2),
+        overrideK3: toOptionalScore(c.overrideK3),
+        overrideK4: toOptionalScore(c.overrideK4),
+        overrideK5: toOptionalScore(c.overrideK5),
+        overrideK6: toOptionalScore(c.overrideK6),
+        overrideK7: toOptionalScore(c.overrideK7),
+        overrideK8: toOptionalScore(c.overrideK8),
+        overrideK9: toOptionalScore(c.overrideK9),
+        overrideK10: toOptionalScore(c.overrideK10),
+      });
+    }
+
+    if (candidates.length < 2) {
+      return res.status(400).json({
+        error: 'Pilih minimal 2 obat kandidat unik yang valid untuk perhitungan TOPSIS.',
+      });
+    }
 
     const output = calculateTopsis(candidates, criteriaConfigs);
 
@@ -1187,21 +1363,41 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
             rawLeadTime: r.rawLeadTime,
             rawExpiryMonths: r.rawExpiryMonths,
             rawPurchasePrice: r.rawPurchasePrice,
+            rawStockRatio: r.rawStockRatio,
+            rawTxFrequency: r.rawTxFrequency,
+            rawMarginPercent: r.rawMarginPercent,
+            rawCategoryCriticality: r.rawCategoryCriticality,
+            rawSalesValue: r.rawSalesValue,
             scoreK1: r.scoreK1,
             scoreK2: r.scoreK2,
             scoreK3: r.scoreK3,
             scoreK4: r.scoreK4,
             scoreK5: r.scoreK5,
+            scoreK6: r.scoreK6,
+            scoreK7: r.scoreK7,
+            scoreK8: r.scoreK8,
+            scoreK9: r.scoreK9,
+            scoreK10: r.scoreK10,
             normK1: r.normK1,
             normK2: r.normK2,
             normK3: r.normK3,
             normK4: r.normK4,
             normK5: r.normK5,
+            normK6: r.normK6,
+            normK7: r.normK7,
+            normK8: r.normK8,
+            normK9: r.normK9,
+            normK10: r.normK10,
             weightedK1: r.weightedK1,
             weightedK2: r.weightedK2,
             weightedK3: r.weightedK3,
             weightedK4: r.weightedK4,
             weightedK5: r.weightedK5,
+            weightedK6: r.weightedK6,
+            weightedK7: r.weightedK7,
+            weightedK8: r.weightedK8,
+            weightedK9: r.weightedK9,
+            weightedK10: r.weightedK10,
             distancePositive: r.distancePositive,
             distanceNegative: r.distanceNegative,
             preferenceValue: r.preferenceValue,
@@ -1273,13 +1469,14 @@ app.get('/api/topsis/runs/:id', requireAuth, async (req: AuthRequest, res) => {
       .where(eq(topsisResults.runId, id))
       .orderBy(asc(topsisResults.rank));
 
-    const divisors = {
-      K1: Math.round(Math.sqrt(results.reduce((a, r) => a + r.scoreK1 ** 2, 0)) * 1_000_000) / 1_000_000,
-      K2: Math.round(Math.sqrt(results.reduce((a, r) => a + r.scoreK2 ** 2, 0)) * 1_000_000) / 1_000_000,
-      K3: Math.round(Math.sqrt(results.reduce((a, r) => a + r.scoreK3 ** 2, 0)) * 1_000_000) / 1_000_000,
-      K4: Math.round(Math.sqrt(results.reduce((a, r) => a + r.scoreK4 ** 2, 0)) * 1_000_000) / 1_000_000,
-      K5: Math.round(Math.sqrt(results.reduce((a, r) => a + r.scoreK5 ** 2, 0)) * 1_000_000) / 1_000_000,
-    };
+    const divisors = {} as Record<TopsisCriterionCode, number>;
+    for (const code of TOPSIS_CRITERIA_CODES) {
+      const key = `score${code}` as keyof (typeof results)[number];
+      divisors[code] =
+        Math.round(
+          Math.sqrt(results.reduce((a, r) => a + Number(r[key] ?? 0) ** 2, 0)) * 1_000_000,
+        ) / 1_000_000;
+    }
 
     res.json({
       run,
@@ -1298,7 +1495,19 @@ app.delete('/api/topsis/runs/:id', requireAuth, requireRole('admin'), async (req
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'ID tidak valid.' });
-    await db.delete(topsisRuns).where(eq(topsisRuns.id, id));
+    const [deleted] = await db.delete(topsisRuns).where(eq(topsisRuns.id, id)).returning();
+    if (!deleted) return res.status(404).json({ error: 'Riwayat TOPSIS tidak ditemukan.' });
+
+    await recordAuditLog({
+      userUid: req.profile!.uid,
+      userEmail: req.profile!.email,
+      userRole: req.profile!.role,
+      action: 'DELETE_TOPSIS_RUN',
+      entityType: 'topsis_run',
+      entityId: id,
+      details: { title: deleted.title },
+    });
+
     res.json({ deleted: true });
   } catch (error) {
     console.error('Error in DELETE /api/topsis/runs/:id:', error);
@@ -1350,10 +1559,12 @@ app.get('/api/reports/:type', requireAuth, async (req: AuthRequest, res) => {
         conditions.push(or(ilike(medicines.name, `%${search}%`), ilike(medicines.pluCode, `%${search}%`))!);
       }
       if (startDate) {
-        conditions.push(gte(stockMovements.movementDate, new Date(`${startDate}T00:00:00`)));
+        const parsedStart = parseDateBoundary(startDate, false);
+        if (parsedStart) conditions.push(gte(stockMovements.movementDate, parsedStart));
       }
       if (endDate) {
-        conditions.push(lte(stockMovements.movementDate, new Date(`${endDate}T23:59:59`)));
+        const parsedEnd = parseDateBoundary(endDate, true);
+        if (parsedEnd) conditions.push(lte(stockMovements.movementDate, parsedEnd));
       }
       const rows = await db
         .select({

@@ -20,7 +20,17 @@ import {
   NOV_2026_NEW_MEDICINES_RAW,
   NOV_2026_SYNC_ACTION,
 } from './november-stock-data.ts';
-import { calculateTopsis, DEFAULT_TOPSIS_CRITERIA } from '../lib/topsis.ts';
+import {
+  calculateTopsis,
+  DEFAULT_TOPSIS_CRITERIA,
+  getCategoryCriticalityScore,
+  sortCriteriaByCode,
+  TopsisAlternativeResult,
+  TopsisCriterionConfig,
+} from '../lib/topsis.ts';
+
+const TOPSIS_10_SYNC_ACTION = 'SYNC_TOPSIS_10_CRITERIA_V1';
+const TOPSIS_4_COST_SYNC_ACTION = 'SYNC_TOPSIS_4_COST_V1';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -154,12 +164,68 @@ function parseLatestStateRaw(): Map<string, { stock: number; purchasePrice: numb
   return map;
 }
 
+function mapTopsisResultsForInsert(runId: number, results: TopsisAlternativeResult[]) {
+  return results.map((r) => ({
+    runId,
+    medicineId: r.medicineId,
+    medicinePlu: r.medicinePlu,
+    medicineName: r.medicineName,
+    unit: r.unit,
+    rawSales: r.rawSales,
+    rawStock: r.rawStock,
+    rawLeadTime: r.rawLeadTime,
+    rawExpiryMonths: r.rawExpiryMonths,
+    rawPurchasePrice: r.rawPurchasePrice,
+    rawStockRatio: r.rawStockRatio,
+    rawTxFrequency: r.rawTxFrequency,
+    rawMarginPercent: r.rawMarginPercent,
+    rawCategoryCriticality: r.rawCategoryCriticality,
+    rawSalesValue: r.rawSalesValue,
+    scoreK1: r.scoreK1,
+    scoreK2: r.scoreK2,
+    scoreK3: r.scoreK3,
+    scoreK4: r.scoreK4,
+    scoreK5: r.scoreK5,
+    scoreK6: r.scoreK6,
+    scoreK7: r.scoreK7,
+    scoreK8: r.scoreK8,
+    scoreK9: r.scoreK9,
+    scoreK10: r.scoreK10,
+    normK1: r.normK1,
+    normK2: r.normK2,
+    normK3: r.normK3,
+    normK4: r.normK4,
+    normK5: r.normK5,
+    normK6: r.normK6,
+    normK7: r.normK7,
+    normK8: r.normK8,
+    normK9: r.normK9,
+    normK10: r.normK10,
+    weightedK1: r.weightedK1,
+    weightedK2: r.weightedK2,
+    weightedK3: r.weightedK3,
+    weightedK4: r.weightedK4,
+    weightedK5: r.weightedK5,
+    weightedK6: r.weightedK6,
+    weightedK7: r.weightedK7,
+    weightedK8: r.weightedK8,
+    weightedK9: r.weightedK9,
+    weightedK10: r.weightedK10,
+    distancePositive: r.distancePositive,
+    distanceNegative: r.distanceNegative,
+    preferenceValue: r.preferenceValue,
+    rank: r.rank,
+    priorityLabel: r.priorityLabel,
+  }));
+}
+
 function buildTopsisFromData(
   medList: {
     id: number;
     pluCode: string;
     name: string;
     unit: string;
+    categoryId: number | null;
     stock: number;
     minStock: number;
     purchasePrice: number;
@@ -168,8 +234,11 @@ function buildTopsisFromData(
     supplierId: number | null;
   }[],
   supplierLeadTimeMap: Map<number, number>,
+  categoryCodeById: Map<number, string>,
   salesByMedId: Map<number, number>,
+  txCountByMedId: Map<number, number>,
   refDate: Date,
+  criteriaList: TopsisCriterionConfig[] = DEFAULT_TOPSIS_CRITERIA,
 ) {
   // Prioritize medicines with highest real turnover + low/zero stock for procurement DSS
   const ranked = [...medList]
@@ -193,22 +262,39 @@ function buildTopsisFromData(
       : 12;
     const effectivePrice =
       med.purchasePrice > 0 ? med.purchasePrice : Math.round(med.sellingPrice * 0.78);
+    const rawSales = Number((salesByMedId.get(med.id) || 0).toFixed(2));
+    const rawStockRatio = Number(((med.stock / Math.max(1, med.minStock)) * 100).toFixed(2));
+    const rawTxFrequency = txCountByMedId.get(med.id) || 0;
+    const rawMarginPercent =
+      med.sellingPrice > 0
+        ? Number((((med.sellingPrice - effectivePrice) / med.sellingPrice) * 100).toFixed(2))
+        : 0;
+    const catCode = med.categoryId ? categoryCodeById.get(med.categoryId) : null;
+    const rawCategoryCriticality = getCategoryCriticalityScore(catCode);
+    const rawSalesValue = Number(
+      (rawSales * Math.max(0, med.sellingPrice > 0 ? med.sellingPrice : effectivePrice)).toFixed(2),
+    );
 
     return {
       medicineId: med.id,
       medicinePlu: med.pluCode,
       medicineName: med.name,
       unit: med.unit,
-      rawSales: Number((salesByMedId.get(med.id) || 0).toFixed(2)),
+      rawSales,
       rawStock: med.stock,
       rawLeadTime: (med.supplierId ? supplierLeadTimeMap.get(med.supplierId) : undefined) ?? 2,
       rawExpiryMonths: expMonths,
       rawPurchasePrice: effectivePrice,
+      rawStockRatio,
+      rawTxFrequency,
+      rawMarginPercent,
+      rawCategoryCriticality,
+      rawSalesValue,
     };
   });
 
   if (candidates.length < 2) return null;
-  return calculateTopsis(candidates, DEFAULT_TOPSIS_CRITERIA);
+  return calculateTopsis(candidates, criteriaList);
 }
 
 const PRIORITY_KEYWORDS = [
@@ -271,6 +357,7 @@ function buildCombinedSeedMovements(
     movementDate: Date;
   }[] = [];
   const salesByMed = new Map<number, number>();
+  const txCountByMed = new Map<number, number>();
 
   // 1. Historical movements before 20 Nov 2026 (26 Oct - 19 Nov 2026) so pre-20 chart & 30-day history stay intact
   const pre20Anchor = new Date('2026-11-20T10:00:00.000Z');
@@ -314,6 +401,7 @@ function buildCombinedSeedMovements(
     const partB = totalSales - partA;
 
     salesByMed.set(med.id, (salesByMed.get(med.id) || 0) + totalSales);
+    txCountByMed.set(med.id, (txCountByMed.get(med.id) || 0) + 2);
 
     movementRows.push({
       medicineId: med.id,
@@ -375,6 +463,7 @@ function buildCombinedSeedMovements(
 
     if (movementType === 'out') {
       salesByMed.set(med.id, (salesByMed.get(med.id) || 0) + mv.quantity);
+      txCountByMed.set(med.id, (txCountByMed.get(med.id) || 0) + 1);
     }
 
     const baseTs = new Date(`${mv.dateStr}T10:00:00.000Z`).getTime();
@@ -394,7 +483,7 @@ function buildCombinedSeedMovements(
     });
   }
 
-  return { movementRows, salesByMed };
+  return { movementRows, salesByMed, txCountByMed };
 }
 
 async function syncNovemberStockSnapshots(): Promise<void> {
@@ -413,6 +502,7 @@ async function syncNovemberStockSnapshots(): Promise<void> {
   const refDate = new Date('2026-11-23T10:00:00.000Z');
   const allCategories = await db.select().from(categories);
   const categoryMap = new Map(allCategories.map((c) => [c.code, c.id]));
+  const categoryCodeById = new Map(allCategories.map((c) => [c.id, c.code]));
   const allSuppliers = await db.select().from(suppliers).orderBy(asc(suppliers.id));
   const supplierLeadTimeMap = new Map(allSuppliers.map((s) => [s.id, s.leadTimeDays]));
 
@@ -642,10 +732,11 @@ async function syncNovemberStockSnapshots(): Promise<void> {
     // Replace synthetic system-seed movements with pre-20 Nov history + 20-23 Nov 2026 PDF movements
     await tx.delete(stockMovements).where(eq(stockMovements.userUid, 'system-seed'));
 
-    const { movementRows: mvInsertRows, salesByMed: salesByMedId } = buildCombinedSeedMovements(
-      currentMeds,
-      batchByMedId,
-    );
+    const {
+      movementRows: mvInsertRows,
+      salesByMed: salesByMedId,
+      txCountByMed: txCountByMedId,
+    } = buildCombinedSeedMovements(currentMeds, batchByMedId);
 
     for (let i = 0; i < mvInsertRows.length; i += 200) {
       await tx.insert(stockMovements).values(mvInsertRows.slice(i, i + 200));
@@ -691,7 +782,14 @@ async function syncNovemberStockSnapshots(): Promise<void> {
 
     if (onlySystemSeedRun) {
       await tx.delete(topsisRuns).where(eq(topsisRuns.createdByUid, 'system-seed'));
-      const calc = buildTopsisFromData(currentMeds, supplierLeadTimeMap, salesByMedId, refDate);
+      const calc = buildTopsisFromData(
+        currentMeds,
+        supplierLeadTimeMap,
+        categoryCodeById,
+        salesByMedId,
+        txCountByMedId,
+        refDate,
+      );
       if (calc) {
         const [run] = await tx
           .insert(topsisRuns)
@@ -709,40 +807,7 @@ async function syncNovemberStockSnapshots(): Promise<void> {
           })
           .returning();
 
-        await tx.insert(topsisResults).values(
-          calc.results.map((r) => ({
-            runId: run.id,
-            medicineId: r.medicineId,
-            medicinePlu: r.medicinePlu,
-            medicineName: r.medicineName,
-            unit: r.unit,
-            rawSales: r.rawSales,
-            rawStock: r.rawStock,
-            rawLeadTime: r.rawLeadTime,
-            rawExpiryMonths: r.rawExpiryMonths,
-            rawPurchasePrice: r.rawPurchasePrice,
-            scoreK1: r.scoreK1,
-            scoreK2: r.scoreK2,
-            scoreK3: r.scoreK3,
-            scoreK4: r.scoreK4,
-            scoreK5: r.scoreK5,
-            normK1: r.normK1,
-            normK2: r.normK2,
-            normK3: r.normK3,
-            normK4: r.normK4,
-            normK5: r.normK5,
-            weightedK1: r.weightedK1,
-            weightedK2: r.weightedK2,
-            weightedK3: r.weightedK3,
-            weightedK4: r.weightedK4,
-            weightedK5: r.weightedK5,
-            distancePositive: r.distancePositive,
-            distanceNegative: r.distanceNegative,
-            preferenceValue: r.preferenceValue,
-            rank: r.rank,
-            priorityLabel: r.priorityLabel,
-          })),
-        );
+        await tx.insert(topsisResults).values(mapTopsisResultsForInsert(run.id, calc.results));
       }
     }
 
@@ -766,6 +831,170 @@ async function syncNovemberStockSnapshots(): Promise<void> {
   console.log('Sinkronisasi Laporan Stok 20-23 November 2026 selesai.');
 }
 
+async function syncTopsis10Criteria(): Promise<void> {
+  const alreadySynced = await db
+    .select({ id: auditLogs.id })
+    .from(auditLogs)
+    .where(eq(auditLogs.action, TOPSIS_10_SYNC_ACTION))
+    .limit(1);
+
+  if (alreadySynced.length > 0) {
+    return;
+  }
+
+  console.log('Menjalankan sinkronisasi 10 kriteria TOPSIS (K1-K10)...');
+
+  // Insert ONLY K6-K10 so existing K1-K5 rows remain 100% untouched
+  const existingCodes = new Set(['K1', 'K2', 'K3', 'K4', 'K5']);
+  const newCriteria = DEFAULT_TOPSIS_CRITERIA.filter((c) => !existingCodes.has(c.code));
+  if (newCriteria.length > 0) {
+    await db
+      .insert(topsisCriteria)
+      .values(
+        newCriteria.map((c) => ({
+          code: c.code,
+          name: c.name,
+          originalType: c.originalType,
+          calculationType: c.calculationType,
+          weight: c.weight,
+          description: c.description,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+
+  // Refresh system-seed run using live data & all 10 criteria (preserving user-created runs)
+  const existingRuns = await db.select().from(topsisRuns);
+  const onlySystemSeedRun =
+    existingRuns.length === 0 || existingRuns.every((r) => r.createdByUid === 'system-seed');
+
+  if (onlySystemSeedRun) {
+    const dbCriteriaRows = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const criteriaConfigs: TopsisCriterionConfig[] = dbCriteriaRows.map((c) => ({
+      code: c.code as TopsisCriterionConfig['code'],
+      name: c.name,
+      originalType: c.originalType as 'benefit' | 'cost',
+      calculationType: c.calculationType as 'benefit' | 'cost',
+      weight: c.weight,
+      description: c.description,
+    }));
+
+    const allCategories = await db.select().from(categories);
+    const categoryCodeById = new Map(allCategories.map((c) => [c.id, c.code]));
+    const allSuppliers = await db.select().from(suppliers);
+    const supplierLeadTimeMap = new Map(allSuppliers.map((s) => [s.id, s.leadTimeDays]));
+    const currentMeds = await db.select().from(medicines).orderBy(asc(medicines.id));
+
+    const salesAgg = await db
+      .select({
+        medicineId: stockMovements.medicineId,
+        totalOut: sql<number>`coalesce(sum(${stockMovements.quantity}), 0)::double precision`,
+        txCount: sql<number>`count(*)::int`,
+      })
+      .from(stockMovements)
+      .where(eq(stockMovements.movementType, 'out'))
+      .groupBy(stockMovements.medicineId);
+
+    const salesByMedId = new Map(salesAgg.map((r) => [r.medicineId, r.totalOut]));
+    const txCountByMedId = new Map(salesAgg.map((r) => [r.medicineId, r.txCount]));
+    const refDate = new Date('2026-11-23T10:00:00.000Z');
+
+    const calc = buildTopsisFromData(
+      currentMeds,
+      supplierLeadTimeMap,
+      categoryCodeById,
+      salesByMedId,
+      txCountByMedId,
+      refDate,
+      criteriaConfigs,
+    );
+
+    if (calc) {
+      await db.transaction(async (tx) => {
+        await tx.delete(topsisRuns).where(eq(topsisRuns.createdByUid, 'system-seed'));
+        const [run] = await tx
+          .insert(topsisRuns)
+          .values({
+            title: 'Analisis Prioritas Pengadaan 10 Kriteria (Periode s.d. 23 Nov 2026)',
+            periodStart: '2026-10-26',
+            periodEnd: '2026-11-23',
+            createdByUid: 'system-seed',
+            createdByName: 'Sistem Apotek Andhika Farma',
+            weightsSnapshot: Object.fromEntries(calc.criteria.map((c) => [c.code, c.weight])),
+            idealPositive: calc.idealPositive,
+            idealNegative: calc.idealNegative,
+            totalAlternatives: calc.results.length,
+            notes:
+              'Perhitungan otomatis 10 kriteria (K1–K10) berdasarkan histori transaksi pra-20 Nov dan Laporan Stok 20, 21, 22, dan 23 November 2026.',
+          })
+          .returning();
+
+        await tx.insert(topsisResults).values(mapTopsisResultsForInsert(run.id, calc.results));
+      });
+    }
+  }
+
+  await db.insert(auditLogs).values({
+    userUid: 'system-sync',
+    userEmail: 'system@apotekandhikafarma.id',
+    userRole: 'admin',
+    action: TOPSIS_10_SYNC_ACTION,
+    entityType: 'topsis_criteria',
+    entityId: 'K1-K10',
+    details: {
+      addedCriteria: newCriteria.map((c) => c.code),
+      preservedExistingCriteria: ['K1', 'K2', 'K3', 'K4', 'K5'],
+    },
+  });
+
+  console.log('Sinkronisasi 10 kriteria TOPSIS (K1-K10) selesai.');
+}
+
+async function syncTopsis4CostCriteria(): Promise<void> {
+  const alreadySynced = await db
+    .select({ id: auditLogs.id })
+    .from(auditLogs)
+    .where(eq(auditLogs.action, TOPSIS_4_COST_SYNC_ACTION))
+    .limit(1);
+
+  if (alreadySynced.length > 0) {
+    return;
+  }
+
+  console.log('Menjalankan pembaruan 4 kriteria Cost (K2, K4, K5, K6)...');
+
+  const costDefs = DEFAULT_TOPSIS_CRITERIA.filter(
+    (c) => c.code === 'K4' || c.code === 'K5',
+  );
+
+  for (const c of costDefs) {
+    await db
+      .update(topsisCriteria)
+      .set({
+        originalType: c.originalType,
+        calculationType: c.calculationType,
+        description: c.description,
+        updatedAt: new Date(),
+      })
+      .where(eq(topsisCriteria.code, c.code));
+  }
+
+  await db.insert(auditLogs).values({
+    userUid: 'system-sync',
+    userEmail: 'system@apotekandhikafarma.id',
+    userRole: 'admin',
+    action: TOPSIS_4_COST_SYNC_ACTION,
+    entityType: 'topsis_criteria',
+    entityId: 'K2,K4,K5,K6',
+    details: {
+      costCriteria: ['K2', 'K4', 'K5', 'K6'],
+      benefitCriteria: ['K1', 'K3', 'K7', 'K8', 'K9', 'K10'],
+    },
+  });
+
+  console.log('Pembaruan 4 kriteria Cost (K2, K4, K5, K6) selesai.');
+}
+
 async function runSeed() {
   const existingCount = await db
     .select({ count: sql<number>`count(*)::int` })
@@ -773,6 +1002,8 @@ async function runSeed() {
 
   if ((existingCount[0]?.count ?? 0) > 0) {
     await syncNovemberStockSnapshots();
+    await syncTopsis10Criteria();
+    await syncTopsis4CostCriteria();
     return;
   }
 
@@ -799,6 +1030,7 @@ async function runSeed() {
   const allCategories =
     insertedCategories.length > 0 ? insertedCategories : await db.select().from(categories);
   const categoryMap = new Map(allCategories.map((c) => [c.code, c.id]));
+  const categoryCodeById = new Map(allCategories.map((c) => [c.id, c.code]));
 
   // 2. Seed Suppliers (Lead time bervariasi 0-6 hari sesuai parameter K3 TOPSIS)
   const supplierData = [
@@ -1011,7 +1243,10 @@ async function runSeed() {
   }
 
   // 6. Seed combined pre-20 Nov history + daily stock movements from 20, 21, 22, 23 November 2026 PDFs
-  const { movementRows, salesByMed } = buildCombinedSeedMovements(insertedMedicines, batchByMedId);
+  const { movementRows, salesByMed, txCountByMed } = buildCombinedSeedMovements(
+    insertedMedicines,
+    batchByMedId,
+  );
 
   for (let i = 0; i < movementRows.length; i += 200) {
     await db.insert(stockMovements).values(movementRows.slice(i, i + 200));
@@ -1051,13 +1286,20 @@ async function runSeed() {
     await db.insert(notifications).values(alertRows);
   }
 
-  // 8. Seed initial TOPSIS run from combined sales & Nov 23 stock
-  const calc = buildTopsisFromData(insertedMedicines, supplierLeadTimeMap, salesByMed, now);
+  // 8. Seed initial TOPSIS run from combined sales & Nov 23 stock (K1-K10)
+  const calc = buildTopsisFromData(
+    insertedMedicines,
+    supplierLeadTimeMap,
+    categoryCodeById,
+    salesByMed,
+    txCountByMed,
+    now,
+  );
   if (calc) {
     const [run] = await db
       .insert(topsisRuns)
       .values({
-        title: 'Analisis Prioritas Pengadaan (Periode s.d. 23 Nov 2026)',
+        title: 'Analisis Prioritas Pengadaan 10 Kriteria (Periode s.d. 23 Nov 2026)',
         periodStart: '2026-10-26',
         periodEnd: '2026-11-23',
         createdByUid: 'system-seed',
@@ -1066,61 +1308,53 @@ async function runSeed() {
         idealPositive: calc.idealPositive,
         idealNegative: calc.idealNegative,
         totalAlternatives: calc.results.length,
-        notes: 'Perhitungan otomatis berdasarkan histori transaksi pra-20 Nov dan Laporan Stok 20, 21, 22, dan 23 November 2026.',
+        notes: 'Perhitungan otomatis 10 kriteria (K1–K10) berdasarkan histori transaksi pra-20 Nov dan Laporan Stok 20, 21, 22, dan 23 November 2026.',
       })
       .returning();
 
-    await db.insert(topsisResults).values(
-      calc.results.map((r) => ({
-        runId: run.id,
-        medicineId: r.medicineId,
-        medicinePlu: r.medicinePlu,
-        medicineName: r.medicineName,
-        unit: r.unit,
-        rawSales: r.rawSales,
-        rawStock: r.rawStock,
-        rawLeadTime: r.rawLeadTime,
-        rawExpiryMonths: r.rawExpiryMonths,
-        rawPurchasePrice: r.rawPurchasePrice,
-        scoreK1: r.scoreK1,
-        scoreK2: r.scoreK2,
-        scoreK3: r.scoreK3,
-        scoreK4: r.scoreK4,
-        scoreK5: r.scoreK5,
-        normK1: r.normK1,
-        normK2: r.normK2,
-        normK3: r.normK3,
-        normK4: r.normK4,
-        normK5: r.normK5,
-        weightedK1: r.weightedK1,
-        weightedK2: r.weightedK2,
-        weightedK3: r.weightedK3,
-        weightedK4: r.weightedK4,
-        weightedK5: r.weightedK5,
-        distancePositive: r.distancePositive,
-        distanceNegative: r.distanceNegative,
-        preferenceValue: r.preferenceValue,
-        rank: r.rank,
-        priorityLabel: r.priorityLabel,
-      })),
-    );
+    await db.insert(topsisResults).values(mapTopsisResultsForInsert(run.id, calc.results));
   }
 
-  // Record sync marker so syncNovemberStockSnapshots skips immediately on fresh seeds
-  await db.insert(auditLogs).values({
-    userUid: 'system-sync',
-    userEmail: 'system@apotekandhikafarma.id',
-    userRole: 'admin',
-    action: NOV_2026_SYNC_ACTION,
-    entityType: 'system',
-    entityId: '2026-11-23',
-    details: {
-      seededMedicines: insertedMedicines.length,
-      insertedMovements: movementRows.length,
-      dates: ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23'],
-      latestTotalStock: 172249.5,
+  // Record sync markers so incremental syncs skip immediately on fresh seeds
+  await db.insert(auditLogs).values([
+    {
+      userUid: 'system-sync',
+      userEmail: 'system@apotekandhikafarma.id',
+      userRole: 'admin',
+      action: NOV_2026_SYNC_ACTION,
+      entityType: 'system',
+      entityId: '2026-11-23',
+      details: {
+        seededMedicines: insertedMedicines.length,
+        insertedMovements: movementRows.length,
+        dates: ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23'],
+        latestTotalStock: 172249.5,
+      },
     },
-  });
+    {
+      userUid: 'system-sync',
+      userEmail: 'system@apotekandhikafarma.id',
+      userRole: 'admin',
+      action: TOPSIS_10_SYNC_ACTION,
+      entityType: 'topsis_criteria',
+      entityId: 'K1-K10',
+      details: {
+        criteriaCount: DEFAULT_TOPSIS_CRITERIA.length,
+      },
+    },
+    {
+      userUid: 'system-sync',
+      userEmail: 'system@apotekandhikafarma.id',
+      userRole: 'admin',
+      action: TOPSIS_4_COST_SYNC_ACTION,
+      entityType: 'topsis_criteria',
+      entityId: 'K2,K4,K5,K6',
+      details: {
+        costCriteria: ['K2', 'K4', 'K5', 'K6'],
+        benefitCriteria: ['K1', 'K3', 'K7', 'K8', 'K9', 'K10'],
+      },
+    },
+  ]);
 
   console.log(`Seeded ${insertedMedicines.length} medicines and ${movementRows.length} daily movements successfully.`);
 }

@@ -13,8 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { exportToExcel, formatDate, formatDateTime, formatNumber, formatRupiah } from '../lib/format';
-import { TopsisAlternativeResult } from '../lib/topsis';
+import { formatDate, formatDateTime, formatNumber, formatRupiah } from '../lib/format';
+import { exportTopsisWithFormulas } from '../lib/topsisExcelExport';
+import {
+  sortCriteriaByCode,
+  TOPSIS_CRITERIA_CODES,
+  TopsisAlternativeResult,
+  TopsisCriterionCode,
+} from '../lib/topsis';
 import { AnimatedHeading } from '../components/AnimatedHeading';
 import { MotionCard } from '../components/MotionCard';
 import { MotionModal } from '../components/MotionModal';
@@ -24,9 +30,11 @@ import { useSmoothScroll } from '../components/SmoothScrollProvider';
 
 type TopsisTab = 'analyze' | 'results' | 'history';
 
+type OverrideScoreField = `override${TopsisCriterionCode}`;
+
 interface CriterionRow {
   id: number;
-  code: 'K1' | 'K2' | 'K3' | 'K4' | 'K5';
+  code: TopsisCriterionCode;
   name: string;
   originalType: 'benefit' | 'cost';
   calculationType: 'benefit' | 'cost';
@@ -46,17 +54,32 @@ interface CandidateRow {
   rawLeadTime: number;
   rawExpiryMonths: number;
   rawPurchasePrice: number;
+  rawStockRatio: number;
+  rawTxFrequency: number;
+  rawMarginPercent: number;
+  rawCategoryCriticality: number;
+  rawSalesValue: number;
   isEstimatedPrice?: boolean;
   scoreK1: number;
   scoreK2: number;
   scoreK3: number;
   scoreK4: number;
   scoreK5: number;
+  scoreK6: number;
+  scoreK7: number;
+  scoreK8: number;
+  scoreK9: number;
+  scoreK10: number;
   overrideK1?: number;
   overrideK2?: number;
   overrideK3?: number;
   overrideK4?: number;
   overrideK5?: number;
+  overrideK6?: number;
+  overrideK7?: number;
+  overrideK8?: number;
+  overrideK9?: number;
+  overrideK10?: number;
 }
 
 interface TopsisRunSummary {
@@ -93,7 +116,10 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   const prevActiveRef = useRef(isActive);
   const candidateReqIdRef = useRef(0);
 
-  const initialCriteria = useMemo(() => getCached<CriterionRow[]>('/api/topsis/criteria'), [getCached]);
+  const initialCriteria = useMemo(() => {
+    const cached = getCached<CriterionRow[]>('/api/topsis/criteria');
+    return cached ? sortCriteriaByCode(cached) : null;
+  }, [getCached]);
   const initialRuns = useMemo(() => getCached<TopsisRunSummary[]>('/api/topsis/runs'), [getCached]);
 
   // Criteria & weights
@@ -109,15 +135,13 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   const [savingWeights, setSavingWeights] = useState(false);
 
   // Analysis parameters & candidates
-  const now = new Date();
-  const defaultStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const defaultEnd = now.toISOString().slice(0, 10);
+  const now = useMemo(() => new Date(), []);
 
   const [title, setTitle] = useState(
     `Prioritas Pengadaan Obat (${now.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })})`,
   );
-  const [periodStart, setPeriodStart] = useState(defaultStart);
-  const [periodEnd, setPeriodEnd] = useState(defaultEnd);
+  const [periodStart, setPeriodStart] = useState('');
+  const [periodEnd, setPeriodEnd] = useState('');
   const [notes, setNotes] = useState('');
   const [candidateMode, setCandidateMode] = useState<'featured' | 'critical' | 'search'>('featured');
   const [candidateSearch, setCandidateSearch] = useState('');
@@ -140,16 +164,17 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   const loadCriteria = useCallback(async () => {
     const cached = getCached<CriterionRow[]>('/api/topsis/criteria');
     if (cached) {
-      setCriteria(cached);
+      const sorted = sortCriteriaByCode(cached);
+      setCriteria(sorted);
       const map: Record<string, string> = {};
-      for (const c of cached) map[c.code] = String(c.weight);
+      for (const c of sorted) map[c.code] = String(c.weight);
       setWeightEdits(map);
       setLoadingCriteria(false);
       return;
     }
     setLoadingCriteria(true);
     try {
-      const rows = await apiFetch<CriterionRow[]>('/api/topsis/criteria');
+      const rows = sortCriteriaByCode(await apiFetch<CriterionRow[]>('/api/topsis/criteria'));
       setCriteria(rows);
       const map: Record<string, string> = {};
       for (const c of rows) map[c.code] = String(c.weight);
@@ -166,16 +191,22 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
 
   const loadCandidates = useCallback(async () => {
     const params = new URLSearchParams({
-      periodStart,
-      periodEnd,
       mode: candidateSearch.trim() ? 'search' : candidateMode,
       limit: '30',
     });
+    if (periodStart) params.set('periodStart', periodStart);
+    if (periodEnd) params.set('periodEnd', periodEnd);
     if (candidateSearch.trim()) params.set('search', candidateSearch.trim());
     const url = `/api/topsis/candidates?${params}`;
 
-    const cached = getCached<{ candidates: CandidateRow[] }>(url);
+    const cached = getCached<{
+      periodStart: string;
+      periodEnd: string;
+      candidates: CandidateRow[];
+    }>(url);
     if (cached) {
+      if (!periodStart && cached.periodStart) setPeriodStart(cached.periodStart);
+      if (!periodEnd && cached.periodEnd) setPeriodEnd(cached.periodEnd);
       setCandidates(cached.candidates);
       setSelectedIds(new Set(cached.candidates.slice(0, 10).map((c) => c.medicineId)));
       setLoadingCandidates(false);
@@ -185,8 +216,14 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
     const reqId = ++candidateReqIdRef.current;
     setLoadingCandidates(true);
     try {
-      const res = await apiFetch<{ candidates: CandidateRow[] }>(url);
+      const res = await apiFetch<{
+        periodStart: string;
+        periodEnd: string;
+        candidates: CandidateRow[];
+      }>(url);
       if (reqId !== candidateReqIdRef.current) return;
+      if (!periodStart && res.periodStart) setPeriodStart(res.periodStart);
+      if (!periodEnd && res.periodEnd) setPeriodEnd(res.periodEnd);
       setCandidates(res.candidates);
       setSelectedIds(new Set(res.candidates.slice(0, 10).map((c) => c.medicineId)));
     } catch (err: unknown) {
@@ -298,19 +335,35 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
 
   const handleSaveWeights = async () => {
     if (!isAdmin) return;
-    setSavingWeights(true);
     setFeedback(null);
-    try {
-      const payload = criteria.map((c) => ({
-        code: c.code,
-        weight: Number(weightEdits[c.code] ?? c.weight),
-      }));
-      const updated = await apiFetch<CriterionRow[]>('/api/topsis/criteria', {
-        method: 'PUT',
-        body: JSON.stringify({ criteria: payload }),
+    const payload = criteria.map((c) => ({
+      code: c.code,
+      weight: Number(weightEdits[c.code] ?? c.weight),
+    }));
+    const invalid = payload.find(
+      (p) => !Number.isFinite(p.weight) || p.weight <= 0 || p.weight > 100,
+    );
+    if (invalid) {
+      setFeedback({
+        type: 'error',
+        text: `Bobot untuk ${invalid.code} harus berupa angka antara 1 hingga 100.`,
       });
+      return;
+    }
+
+    setSavingWeights(true);
+    try {
+      const updated = sortCriteriaByCode(
+        await apiFetch<CriterionRow[]>('/api/topsis/criteria', {
+          method: 'PUT',
+          body: JSON.stringify({ criteria: payload }),
+        }),
+      );
       setCriteria(updated);
-      setFeedback({ type: 'success', text: 'Bobot kriteria TOPSIS berhasil diperbarui.' });
+      const nextEdits: Record<string, string> = {};
+      for (const c of updated) nextEdits[c.code] = String(c.weight);
+      setWeightEdits(nextEdits);
+      setFeedback({ type: 'success', text: 'Bobot kriteria TOPSIS (K1–K10) berhasil diperbarui.' });
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
@@ -344,16 +397,18 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   }, [allSelected, candidates]);
 
   const updateOverrideScore = useCallback(
-    (
-      medicineId: number,
-      field: 'overrideK1' | 'overrideK2' | 'overrideK3' | 'overrideK4' | 'overrideK5',
-      val: string,
-    ) => {
+    (medicineId: number, field: OverrideScoreField, val: string) => {
       const num = Number(val);
       setCandidates((prev) =>
         prev.map((c) =>
           c.medicineId === medicineId
-            ? { ...c, [field]: Number.isFinite(num) && num >= 1 && num <= 5 ? num : undefined }
+            ? {
+                ...c,
+                [field]:
+                  val.trim() !== '' && Number.isFinite(num) && num >= 1 && num <= 5
+                    ? Math.round(num)
+                    : undefined,
+              }
             : c,
         ),
       );
@@ -405,9 +460,14 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
     if (!deleteRunTarget || !isAdmin) return;
     try {
       await apiFetch(`/api/topsis/runs/${deleteRunTarget.id}`, { method: 'DELETE' });
-      setRuns((prev) => prev.filter((r) => r.id !== deleteRunTarget.id));
+      const remaining = runs.filter((r) => r.id !== deleteRunTarget.id);
+      setRuns(remaining);
       if (activeDetail?.run.id === deleteRunTarget.id) {
-        setActiveDetail(null);
+        if (remaining.length > 0) {
+          await loadRunDetail(remaining[0].id);
+        } else {
+          setActiveDetail(null);
+        }
       }
       setDeleteRunTarget(null);
       setFeedback({ type: 'success', text: 'Riwayat perhitungan TOPSIS berhasil dihapus.' });
@@ -419,29 +479,24 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!activeDetail) return;
-    const rows = activeDetail.results.map((r) => ({
-      Ranking: r.rank,
-      'Kode PLU': r.medicinePlu,
-      'Nama Obat': r.medicineName,
-      Satuan: r.unit,
-      'Penjualan Periode': r.rawSales,
-      'Sisa Stok': r.rawStock,
-      'Lead Time (Hari)': r.rawLeadTime,
-      'Masa ED (Bulan)': r.rawExpiryMonths,
-      'Harga Beli (Rp)': r.rawPurchasePrice,
-      'Skor K1': r.scoreK1,
-      'Skor K2': r.scoreK2,
-      'Skor K3': r.scoreK3,
-      'Skor K4': r.scoreK4,
-      'Skor K5': r.scoreK5,
-      'Jarak D+': r.distancePositive,
-      'Jarak D-': r.distanceNegative,
-      'Nilai Preferensi (V)': r.preferenceValue,
-      'Status Prioritas': r.priorityLabel,
-    }));
-    exportToExcel(rows, 'Hasil_TOPSIS', `TOPSIS_Andhika_Farma_${activeDetail.run.id}.xlsx`);
+    try {
+      await exportTopsisWithFormulas({
+        run: activeDetail.run,
+        results: activeDetail.results,
+        criteria,
+      });
+      setFeedback({
+        type: 'success',
+        text: 'File Excel dengan rumus aktif TOPSIS berhasil diunduh (7 tahapan + data aktual).',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengekspor file Excel TOPSIS.',
+      });
+    }
   };
 
   return (
@@ -477,14 +532,16 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
       <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3 text-xs text-sky-950">
         <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-bold">Catatan Metodologis Kriteria K2 (Sisa Stok Fisik)</p>
+          <p className="font-bold">Catatan Metodologis 10 Kriteria TOPSIS (6 Benefit &amp; 4 Cost)</p>
           <p className="leading-relaxed text-sky-900">
-            Sesuai dokumen penelitian Apotek Andhika Farma, kriteria <strong>K2 (Sisa Stok Fisik)</strong>{' '}
-            mempertahankan jenis asli sebagai <strong>Cost</strong>. Namun karena konversi skor 1–5
-            telah membalikkan nilai stok paling kritis (&le; 5 unit) menjadi skor tertinggi (5),
-            maka dalam perhitungan matriks normalisasi terbobot dan solusi ideal (A+ / A-), skor K2
-            diproses sebagai nilai prioritas <strong>Benefit</strong> agar tidak terjadi pembalikan
-            skor dua kali.
+            Dari 10 kriteria (<strong>K1–K10</strong>), terdapat <strong>6 kriteria Benefit</strong>{' '}
+            (K1, K3, K7, K8, K9, K10) dan <strong>4 kriteria Cost</strong>:{' '}
+            <strong>K2 (Sisa Stok Fisik)</strong>, <strong>K4 (Masa Kedaluwarsa)</strong>,{' '}
+            <strong>K5 (Harga Beli)</strong>, dan <strong>K6 (Rasio Stok vs Minimum)</strong>.
+            Karena konversi skor 1–5 pada keempat kriteria Cost tersebut telah membalikkan nilai
+            terkecil/paling kritis menjadi skor tertinggi (5), maka pada matriks normalisasi
+            terbobot dan solusi ideal (A+ / A-), skornya diproses sebagai nilai prioritas{' '}
+            <strong>Benefit</strong> agar tidak terjadi pembalikan skor dua kali.
           </p>
         </div>
       </div>
@@ -518,7 +575,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                 />
                 <p className="text-xs text-slate-500">
                   {isAdmin
-                    ? 'Sebagai Admin, Anda dapat menyesuaikan bobot kepentingan kriteria K1–K5.'
+                    ? 'Sebagai Admin, Anda dapat menyesuaikan bobot kepentingan kriteria K1–K10.'
                     : 'Mode Petugas/Apoteker: bobot kriteria hanya dapat diubah oleh Admin.'}
                 </p>
               </div>
@@ -549,13 +606,17 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loadingCriteria && criteria.length === 0 ? (
-                    <TableRowsSkeleton cols={6} rows={5} />
+                    <TableRowsSkeleton cols={6} rows={10} />
                   ) : (
                     criteria.map((c) => (
                       <tr key={c.code}>
                         <td className="py-2.5 px-4 font-mono font-bold text-sky-700">{c.code}</td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">{c.name}</td>
-                        <td className="py-2.5 px-4 uppercase font-medium text-slate-700">
+                        <td
+                          className={`py-2.5 px-4 uppercase font-semibold ${
+                            c.originalType === 'cost' ? 'text-amber-700' : 'text-sky-700'
+                          }`}
+                        >
                           {c.originalType === 'cost' ? 'Cost' : 'Benefit'}
                         </td>
                         <td className="py-2.5 px-4 uppercase font-medium text-emerald-700">
@@ -570,7 +631,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                               step="1"
                               value={weightEdits[c.code] ?? String(c.weight)}
                               onChange={(e) =>
-                                setWeightEdits({ ...weightEdits, [c.code]: e.target.value })
+                                setWeightEdits((prev) => ({ ...prev, [c.code]: e.target.value }))
                               }
                               className="w-16 px-2 py-1 text-right border border-slate-200 rounded-md font-bold tabular-nums"
                             />
@@ -678,39 +739,79 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
             </div>
 
             {/* Candidate Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+            <div className="overflow-x-auto xl:overflow-x-visible">
+              <table className="w-full min-w-[980px] xl:min-w-0 xl:table-fixed text-left border-collapse text-xs xl:text-[10.5px] 2xl:text-[11px]">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
-                    <th className="py-2.5 px-3 w-10">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] xl:text-[9.5px] 2xl:text-[10px] font-semibold text-slate-500 uppercase tracking-tight leading-tight">
+                    <th className="py-2 px-2 xl:px-1 w-9 xl:w-[28px] 2xl:w-[32px] text-center">
                       <button
                         type="button"
                         onClick={toggleAll}
-                        className="text-slate-600 hover:text-sky-700 cursor-pointer"
+                        className="text-slate-600 hover:text-sky-700 cursor-pointer inline-flex items-center justify-center"
                         title="Pilih Semua / Batal Semua"
                       >
                         {selectedIds.size === candidates.length && candidates.length > 0 ? (
-                          <CheckSquare className="w-4 h-4 text-sky-600" />
+                          <CheckSquare className="w-4 h-4 xl:w-3.5 xl:h-3.5 text-sky-600" />
                         ) : (
-                          <Square className="w-4 h-4" />
+                          <Square className="w-4 h-4 xl:w-3.5 xl:h-3.5" />
                         )}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3">Obat Alternatif</th>
-                    <th className="py-2.5 px-3 text-right">Jual (K1)</th>
-                    <th className="py-2.5 px-3 text-right">Stok (K2)</th>
-                    <th className="py-2.5 px-3 text-right">Lead (K3)</th>
-                    <th className="py-2.5 px-3 text-right">ED Bln (K4)</th>
-                    <th className="py-2.5 px-3 text-right">Hrg Beli (K5)</th>
-                    <th className="py-2.5 px-3 text-center">Skor K1–K5 (1–5)</th>
+                    <th className="py-2 px-2.5 xl:px-2 min-w-[200px] xl:min-w-0">Obat Alternatif</th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[44px] 2xl:w-[52px] text-right whitespace-nowrap">
+                      Jual
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K1)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[44px] 2xl:w-[52px] text-right whitespace-nowrap">
+                      Stok
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K2)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[42px] 2xl:w-[48px] text-right whitespace-nowrap">
+                      Lead
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K3)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[46px] 2xl:w-[54px] text-right whitespace-nowrap">
+                      ED
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K4)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[78px] 2xl:w-[90px] text-right whitespace-nowrap">
+                      Hrg
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K5)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[46px] 2xl:w-[52px] text-right whitespace-nowrap">
+                      Rasio
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K6)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[40px] 2xl:w-[46px] text-right whitespace-nowrap">
+                      Frek
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K7)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[48px] 2xl:w-[56px] text-right whitespace-nowrap">
+                      Mgn
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K8)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[41px] 2xl:w-[48px] text-right whitespace-nowrap">
+                      Kritis
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K9)</span>
+                    </th>
+                    <th className="py-2 px-1.5 xl:px-1 xl:w-[90px] 2xl:w-[104px] text-right whitespace-nowrap">
+                      Omzet
+                      <span className="block text-[8.5px] font-bold text-slate-400">(K10)</span>
+                    </th>
+                    <th className="py-2 px-2 xl:px-1.5 w-[172px] xl:w-[164px] 2xl:w-[186px] text-center whitespace-nowrap">
+                      Skor K1–K10 (1–5)
+                      <span className="block text-[8.5px] font-normal text-slate-400 normal-case">
+                        K1–K5 / K6–K10
+                      </span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loadingCandidates ? (
-                    <TableRowsSkeleton cols={8} rows={6} />
+                    <TableRowsSkeleton cols={13} rows={6} />
                   ) : candidates.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                      <td colSpan={13} className="py-8 text-center text-slate-500">
                         Tidak ada kandidat obat ditemukan.
                       </td>
                     </tr>
@@ -722,62 +823,97 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                           key={c.medicineId}
                           className={checked ? 'bg-sky-50/40' : 'hover:bg-slate-50/60'}
                         >
-                          <td className="py-2.5 px-3">
+                          <td className="py-2 px-2 xl:px-1 text-center align-middle">
                             <button
                               type="button"
                               onClick={() => toggleSelect(c.medicineId)}
-                              className="cursor-pointer text-slate-600"
+                              className="cursor-pointer text-slate-600 inline-flex items-center justify-center"
                             >
                               {checked ? (
-                                <CheckSquare className="w-4 h-4 text-sky-600" />
+                                <CheckSquare className="w-4 h-4 xl:w-3.5 xl:h-3.5 text-sky-600" />
                               ) : (
-                                <Square className="w-4 h-4" />
+                                <Square className="w-4 h-4 xl:w-3.5 xl:h-3.5" />
                               )}
                             </button>
                           </td>
-                          <td className="py-2.5 px-3">
-                            <p className="font-semibold text-slate-900">{c.medicineName}</p>
-                            <p className="text-[11px] text-slate-500">
+                          <td className="py-2 px-2.5 xl:px-2 min-w-[200px] xl:min-w-0 align-middle">
+                            <p
+                              className="font-semibold text-slate-900 leading-snug break-words"
+                              title={c.medicineName}
+                            >
+                              {c.medicineName}
+                            </p>
+                            <p className="text-[10px] xl:text-[9.5px] text-slate-500 leading-tight mt-0.5 truncate">
                               <span className="font-mono">{c.medicinePlu}</span> · {c.unit} ·{' '}
-                              {c.supplierName}
+                              {c.categoryName}
                             </p>
                           </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums">{c.rawSales}</td>
-                          <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            {c.rawSales}
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums font-semibold whitespace-nowrap align-middle">
                             {c.rawStock}
                           </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums">{c.rawLeadTime} hr</td>
-                          <td className="py-2.5 px-3 text-right tabular-nums">
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            {c.rawLeadTime} hr
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
                             {c.rawExpiryMonths} bln
                           </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap tracking-tighter xl:text-[10px] 2xl:text-[10.5px] align-middle">
                             {formatRupiah(c.rawPurchasePrice)}
                             {c.isEstimatedPrice ? ' *' : ''}
                           </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center justify-center gap-1 font-mono tabular-nums">
-                              {(
-                                [
-                                  ['overrideK1', c.overrideK1 ?? c.scoreK1],
-                                  ['overrideK2', c.overrideK2 ?? c.scoreK2],
-                                  ['overrideK3', c.overrideK3 ?? c.scoreK3],
-                                  ['overrideK4', c.overrideK4 ?? c.scoreK4],
-                                  ['overrideK5', c.overrideK5 ?? c.scoreK5],
-                                ] as const
-                              ).map(([field, val]) => (
-                                <input
-                                  key={field}
-                                  type="number"
-                                  min="1"
-                                  max="5"
-                                  value={val}
-                                  onChange={(e) =>
-                                    updateOverrideScore(c.medicineId, field, e.target.value)
-                                  }
-                                  className="w-9 py-1 text-center border border-slate-200 rounded bg-white text-[11px] font-bold"
-                                  title="Ubah skor manual 1-5 jika diperlukan"
-                                />
-                              ))}
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            {c.rawStockRatio.toFixed(0)}%
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            {c.rawTxFrequency}x
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            {c.rawMarginPercent.toFixed(1)}%
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
+                            Lv.{c.rawCategoryCriticality}
+                          </td>
+                          <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap tracking-tighter xl:text-[10px] 2xl:text-[10.5px] align-middle">
+                            {formatRupiah(c.rawSalesValue)}
+                          </td>
+                          <td className="py-1.5 px-2 xl:px-1.5 align-middle">
+                            <div className="grid grid-cols-5 gap-x-1 gap-y-1 xl:gap-x-0.5 2xl:gap-x-1 font-mono tabular-nums mx-auto w-fit">
+                              {TOPSIS_CRITERIA_CODES.map((code) => {
+                                const overrideKey = `override${code}` as OverrideScoreField;
+                                const scoreKey = `score${code}` as
+                                  | 'scoreK1'
+                                  | 'scoreK2'
+                                  | 'scoreK3'
+                                  | 'scoreK4'
+                                  | 'scoreK5'
+                                  | 'scoreK6'
+                                  | 'scoreK7'
+                                  | 'scoreK8'
+                                  | 'scoreK9'
+                                  | 'scoreK10';
+                                const val = c[overrideKey] ?? c[scoreKey];
+                                return (
+                                  <div key={code} className="flex flex-col items-center gap-0.5">
+                                    <span className="text-[8px] font-semibold text-slate-400 leading-none">
+                                      {code}
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="5"
+                                      value={val}
+                                      onChange={(e) =>
+                                        updateOverrideScore(c.medicineId, overrideKey, e.target.value)
+                                      }
+                                      className="w-7 2xl:w-[30px] h-5 py-0 px-0.5 text-center border border-slate-200 rounded bg-white text-[10px] font-bold leading-none focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      title={`Skor ${code} (1-5)`}
+                                    />
+                                  </div>
+                                );
+                              })}
                             </div>
                           </td>
                         </tr>
@@ -789,7 +925,8 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
             </div>
             <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500">
               * Harga beli bernilai 0 pada PDF awal diestimasi 78% dari harga jual agar penilaian K5
-              tetap akurat. Anda dapat mengubah skor 1–5 secara langsung sebelum menghitung TOPSIS.
+              dan margin K8 tetap akurat. Seluruh nilai K6–K10 dihitung otomatis dari database; Anda
+              tetap dapat mengubah skor 1–5 secara manual sebelum menghitung TOPSIS.
             </div>
           </MotionCard>
         </div>
@@ -920,36 +1057,54 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
-                        <th className="py-2.5 px-4">Alternatif Obat</th>
-                        <th className="py-2.5 px-3 text-right">K1 Jual (Skor)</th>
-                        <th className="py-2.5 px-3 text-right">K2 Stok (Skor)</th>
-                        <th className="py-2.5 px-3 text-right">K3 Lead (Skor)</th>
-                        <th className="py-2.5 px-3 text-right">K4 ED Bln (Skor)</th>
-                        <th className="py-2.5 px-3 text-right">K5 Harga (Skor)</th>
+                        <th className="py-2.5 px-4 whitespace-nowrap">Alternatif Obat</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K1 Jual</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K2 Stok</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K3 Lead</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K4 ED</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K5 Harga</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K6 Rasio</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K7 Frek</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K8 Margin</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K9 Kritis</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">K10 Omzet</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 tabular-nums">
                       {activeDetail.results.map((r) => (
                         <tr key={r.medicineId}>
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
                             {r.medicineName}
                           </td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
                             {r.rawSales} (<strong className="text-sky-700">{r.scoreK1}</strong>)
                           </td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
                             {r.rawStock} (<strong className="text-sky-700">{r.scoreK2}</strong>)
                           </td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
                             {r.rawLeadTime} hr (<strong className="text-sky-700">{r.scoreK3}</strong>)
                           </td>
-                          <td className="py-2.5 px-3 text-right">
-                            {r.rawExpiryMonths} bln (
-                            <strong className="text-sky-700">{r.scoreK4}</strong>)
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {r.rawExpiryMonths} bln (<strong className="text-sky-700">{r.scoreK4}</strong>)
                           </td>
-                          <td className="py-2.5 px-3 text-right">
-                            {formatRupiah(r.rawPurchasePrice)} (
-                            <strong className="text-sky-700">{r.scoreK5}</strong>)
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {formatRupiah(r.rawPurchasePrice)} (<strong className="text-sky-700">{r.scoreK5}</strong>)
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {Number(r.rawStockRatio ?? 0).toFixed(0)}% (<strong className="text-sky-700">{r.scoreK6 ?? 1}</strong>)
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {r.rawTxFrequency ?? 0}x (<strong className="text-sky-700">{r.scoreK7 ?? 1}</strong>)
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {Number(r.rawMarginPercent ?? 0).toFixed(1)}% (<strong className="text-sky-700">{r.scoreK8 ?? 1}</strong>)
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            Lv.{r.rawCategoryCriticality ?? 1} (<strong className="text-sky-700">{r.scoreK9 ?? 1}</strong>)
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {formatRupiah(r.rawSalesValue ?? 0)} (<strong className="text-sky-700">{r.scoreK10 ?? 1}</strong>)
                           </td>
                         </tr>
                       ))}
@@ -966,37 +1121,39 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                     text="Tahap 2: Matriks Normalisasi (R) — r(ij) = x(ij) / √Σx(ij)²"
                     className="text-sm font-bold text-slate-900"
                   />
-                  <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                    Pembagi: K1={Number(activeDetail.divisors.K1 ?? 0).toFixed(4)} · K2=
-                    {Number(activeDetail.divisors.K2 ?? 0).toFixed(4)} · K3=
-                    {Number(activeDetail.divisors.K3 ?? 0).toFixed(4)} · K4=
-                    {Number(activeDetail.divisors.K4 ?? 0).toFixed(4)} · K5=
-                    {Number(activeDetail.divisors.K5 ?? 0).toFixed(4)}
+                  <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums leading-relaxed">
+                    Pembagi:{' '}
+                    {TOPSIS_CRITERIA_CODES.map(
+                      (code) => `${code}=${Number(activeDetail.divisors[code] ?? 0).toFixed(4)}`,
+                    ).join(' · ')}
                   </p>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
-                        <th className="py-2.5 px-4">Alternatif Obat</th>
-                        <th className="py-2.5 px-3 text-right">R (K1)</th>
-                        <th className="py-2.5 px-3 text-right">R (K2)</th>
-                        <th className="py-2.5 px-3 text-right">R (K3)</th>
-                        <th className="py-2.5 px-3 text-right">R (K4)</th>
-                        <th className="py-2.5 px-3 text-right">R (K5)</th>
+                        <th className="py-2.5 px-4 whitespace-nowrap">Alternatif Obat</th>
+                        {TOPSIS_CRITERIA_CODES.map((code) => (
+                          <th key={code} className="py-2.5 px-2 text-right whitespace-nowrap">
+                            R ({code})
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                       {activeDetail.results.map((r) => (
                         <tr key={r.medicineId}>
-                          <td className="py-2.5 px-4 font-sans font-semibold text-slate-900">
+                          <td className="py-2.5 px-4 font-sans font-semibold text-slate-900 whitespace-nowrap">
                             {r.medicineName}
                           </td>
-                          <td className="py-2.5 px-3 text-right">{r.normK1.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.normK2.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.normK3.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.normK4.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.normK5.toFixed(4)}</td>
+                          {TOPSIS_CRITERIA_CODES.map((code) => {
+                            const key = `norm${code}` as keyof TopsisAlternativeResult;
+                            return (
+                              <td key={code} className="py-2.5 px-2 text-right">
+                                {Number(r[key] ?? 0).toFixed(4)}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -1017,62 +1174,49 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
-                        <th className="py-2.5 px-4">Alternatif / Solusi Ideal</th>
-                        <th className="py-2.5 px-3 text-right">Y (K1)</th>
-                        <th className="py-2.5 px-3 text-right">Y (K2)</th>
-                        <th className="py-2.5 px-3 text-right">Y (K3)</th>
-                        <th className="py-2.5 px-3 text-right">Y (K4)</th>
-                        <th className="py-2.5 px-3 text-right">Y (K5)</th>
+                        <th className="py-2.5 px-4 whitespace-nowrap">Alternatif / Solusi Ideal</th>
+                        {TOPSIS_CRITERIA_CODES.map((code) => (
+                          <th key={code} className="py-2.5 px-2 text-right whitespace-nowrap">
+                            Y ({code})
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                       {activeDetail.results.map((r) => (
                         <tr key={r.medicineId}>
-                          <td className="py-2.5 px-4 font-sans font-semibold text-slate-900">
+                          <td className="py-2.5 px-4 font-sans font-semibold text-slate-900 whitespace-nowrap">
                             {r.medicineName}
                           </td>
-                          <td className="py-2.5 px-3 text-right">{r.weightedK1.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.weightedK2.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.weightedK3.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.weightedK4.toFixed(4)}</td>
-                          <td className="py-2.5 px-3 text-right">{r.weightedK5.toFixed(4)}</td>
+                          {TOPSIS_CRITERIA_CODES.map((code) => {
+                            const key = `weighted${code}` as keyof TopsisAlternativeResult;
+                            return (
+                              <td key={code} className="py-2.5 px-2 text-right">
+                                {Number(r[key] ?? 0).toFixed(4)}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                       <tr className="bg-emerald-50/70 font-bold text-emerald-800">
-                        <td className="py-2.5 px-4 font-sans">Solusi Ideal Positif (A+)</td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealPositive.K1 ?? 0).toFixed(4)}
+                        <td className="py-2.5 px-4 font-sans whitespace-nowrap">
+                          Solusi Ideal Positif (A+)
                         </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealPositive.K2 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealPositive.K3 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealPositive.K4 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealPositive.K5 ?? 0).toFixed(4)}
-                        </td>
+                        {TOPSIS_CRITERIA_CODES.map((code) => (
+                          <td key={code} className="py-2.5 px-2 text-right">
+                            {Number(activeDetail.idealPositive[code] ?? 0).toFixed(4)}
+                          </td>
+                        ))}
                       </tr>
                       <tr className="bg-rose-50/60 font-bold text-rose-800">
-                        <td className="py-2.5 px-4 font-sans">Solusi Ideal Negatif (A-)</td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealNegative.K1 ?? 0).toFixed(4)}
+                        <td className="py-2.5 px-4 font-sans whitespace-nowrap">
+                          Solusi Ideal Negatif (A-)
                         </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealNegative.K2 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealNegative.K3 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealNegative.K4 ?? 0).toFixed(4)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {Number(activeDetail.idealNegative.K5 ?? 0).toFixed(4)}
-                        </td>
+                        {TOPSIS_CRITERIA_CODES.map((code) => (
+                          <td key={code} className="py-2.5 px-2 text-right">
+                            {Number(activeDetail.idealNegative[code] ?? 0).toFixed(4)}
+                          </td>
+                        ))}
                       </tr>
                     </tbody>
                   </table>

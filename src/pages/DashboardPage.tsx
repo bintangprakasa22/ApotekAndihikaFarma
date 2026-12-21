@@ -232,7 +232,11 @@ const DashboardStockChart = React.memo(function DashboardStockChart({
           </div>
         ) : (
           <p className="text-[11px] text-slate-400">
-            Menampilkan {summary.activeDays} hari aktif dalam 14 hari terakhir (termasuk progres laporan stok 20–23 Nov 2026).
+            Menampilkan {summary.activeDays} hari aktif
+            {chartData.length > 0
+              ? ` (${chartData[0].label} – ${chartData[chartData.length - 1].label})`
+              : ''}
+            .
           </p>
         )}
       </div>
@@ -389,6 +393,19 @@ const DashboardRecentMovements = React.memo(function DashboardRecentMovements({
         ) : (
           recentMovements.map((mv) => {
             const isIn = mv.movementType === 'in';
+            const isAdj = mv.movementType === 'adjustment';
+            const badgeColor = isAdj
+              ? 'bg-amber-50 text-amber-600'
+              : isIn
+                ? 'bg-emerald-50 text-emerald-600'
+                : 'bg-sky-50 text-sky-600';
+            const qtyColor = isAdj
+              ? 'text-amber-700'
+              : isIn
+                ? 'text-emerald-600'
+                : 'text-sky-700';
+            const typeLabel = isAdj ? 'Penyesuaian' : isIn ? 'Stok Masuk' : 'Stok Keluar';
+            const sign = isAdj ? '±' : isIn ? '+' : '-';
             return (
               <div
                 key={mv.id}
@@ -396,11 +413,11 @@ const DashboardRecentMovements = React.memo(function DashboardRecentMovements({
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <div
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-105 ${
-                      isIn ? 'bg-emerald-50 text-emerald-600' : 'bg-sky-50 text-sky-600'
-                    }`}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-105 ${badgeColor}`}
                   >
-                    {isIn ? (
+                    {isAdj ? (
+                      <ArrowLeftRight className="w-4 h-4" />
+                    ) : isIn ? (
                       <ArrowDownLeft className="w-4 h-4" />
                     ) : (
                       <ArrowUpRight className="w-4 h-4" />
@@ -411,14 +428,14 @@ const DashboardRecentMovements = React.memo(function DashboardRecentMovements({
                       {mv.medicineName}
                     </p>
                     <p className="text-xs text-slate-500 truncate mt-0.5">
-                      {isIn ? 'Stok Masuk' : 'Stok Keluar'} ({mv.referenceType}) · {mv.userName} ·{' '}
+                      {typeLabel} ({mv.referenceType}) · {mv.userName} ·{' '}
                       {formatDateTime(mv.movementDate)}
                     </p>
                   </div>
                 </div>
                 <div className="text-right shrink-0 tabular-nums">
-                  <p className={`text-xs font-bold ${isIn ? 'text-emerald-600' : 'text-sky-700'}`}>
-                    {isIn ? '+' : '-'}
+                  <p className={`text-xs font-bold ${qtyColor}`}>
+                    {sign}
                     {formatNumber(mv.quantity, 0)} {mv.unit}
                   </p>
                   <p className="text-[11px] text-slate-400">

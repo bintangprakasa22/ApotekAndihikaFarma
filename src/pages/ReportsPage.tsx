@@ -67,9 +67,13 @@ export function ReportsPage({ isActive = true }: { isActive?: boolean }) {
           bypassCache ? { cache: 'no-store' } : {},
         );
         setRuns(list);
-        if (list.length > 0) {
-          setRunId((prev) => prev || String(list[0].id));
-        }
+        setRunId((prev) =>
+          prev && list.some((r) => String(r.id) === prev)
+            ? prev
+            : list.length > 0
+              ? String(list[0].id)
+              : '',
+        );
       } catch {
         // ignore
       }

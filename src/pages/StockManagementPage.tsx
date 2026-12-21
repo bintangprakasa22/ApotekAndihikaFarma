@@ -133,7 +133,7 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
   });
   const [submittingOut, setSubmittingOut] = useState(false);
   const [lastFefoAllocations, setLastFefoAllocations] = useState<
-    { batchId: number; batchNumber: string; expiredDate: string; deductedQty: number }[]
+    { batchId: number | null; batchNumber: string; expiredDate: string; deductedQty: number }[]
   >([]);
 
   // History state
@@ -449,7 +449,7 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
     try {
       const res = await apiFetch<{
         medicine: MedicineOption;
-        allocations: { batchId: number; batchNumber: string; expiredDate: string; deductedQty: number }[];
+        allocations: { batchId: number | null; batchNumber: string; expiredDate: string; deductedQty: number }[];
       }>('/api/stock/out', {
         method: 'POST',
         body: JSON.stringify({
@@ -801,7 +801,7 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {lastFefoAllocations.map((a) => (
-                                  <tr key={a.batchId}>
+                                  <tr key={`${a.batchId ?? 'reg'}-${a.batchNumber}`}>
                                     <td className="py-2 px-3 font-mono">{a.batchNumber}</td>
                                     <td className="py-2 px-3 tabular-nums">
                                       {formatDate(a.expiredDate)}
@@ -906,6 +906,7 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
               <option value="all">Semua Mutasi</option>
               <option value="in">Stok Masuk</option>
               <option value="out">Stok Keluar</option>
+              <option value="adjustment">Penyesuaian Opname</option>
             </select>
 
             <div className="flex items-center gap-2 text-xs">
@@ -956,6 +957,20 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
                 ) : (
                   historyRows.map((row) => {
                     const isIn = row.movementType === 'in';
+                    const isAdj = row.movementType === 'adjustment';
+                    const colorClass = isAdj
+                      ? 'text-amber-700'
+                      : isIn
+                        ? 'text-emerald-700'
+                        : 'text-sky-700';
+                    const typeLabel = isAdj ? 'Penyesuaian' : isIn ? 'Masuk' : 'Keluar';
+                    const sign = isAdj
+                      ? row.stockAfter >= row.stockBefore
+                        ? '+'
+                        : '-'
+                      : isIn
+                        ? '+'
+                        : '-';
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4 text-slate-600 whitespace-nowrap tabular-nums">
@@ -972,20 +987,14 @@ export function StockManagementPage({ isActive = true }: { isActive?: boolean })
                           </p>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
-                          <span
-                            className={`font-semibold ${
-                              isIn ? 'text-emerald-700' : 'text-sky-700'
-                            }`}
-                          >
-                            {isIn ? 'Masuk' : 'Keluar'} · {row.referenceType}
+                          <span className={`font-semibold ${colorClass}`}>
+                            {typeLabel} · {row.referenceType}
                           </span>
                         </td>
                         <td
-                          className={`py-3 px-4 text-right font-bold tabular-nums whitespace-nowrap ${
-                            isIn ? 'text-emerald-700' : 'text-sky-700'
-                          }`}
+                          className={`py-3 px-4 text-right font-bold tabular-nums whitespace-nowrap ${colorClass}`}
                         >
-                          {isIn ? '+' : '-'}
+                          {sign}
                           {formatNumber(row.quantity, 2)} {row.unit}
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums text-slate-700 whitespace-nowrap">
