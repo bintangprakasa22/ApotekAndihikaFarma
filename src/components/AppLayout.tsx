@@ -131,7 +131,7 @@ const DesktopSidebar = React.memo(function DesktopSidebar({
         <div className="text-xs">
           <p className="font-semibold text-slate-900 truncate">{profile?.fullName}</p>
           <p className="text-slate-500 truncate mt-0.5">
-            {profile?.role === 'admin' ? 'Admin' : 'Petugas / Apoteker'} · {profile?.email}
+            {profile?.role === 'admin' ? 'Admin' : 'Petugas / Apoteker'}
           </p>
         </div>
         <button

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { UserPlus, ShieldCheck, Activity, X } from 'lucide-react';
+import { UserPlus, ShieldCheck, Activity, X, Eye, EyeOff } from 'lucide-react';
 import { useAuth, UserProfile, UserRole } from '../context/AuthContext';
 import { formatDateTime } from '../lib/format';
 import { AnimatedHeading } from '../components/AnimatedHeading';
@@ -17,6 +17,13 @@ interface AuditLogRow {
   entityId: string;
   details: Record<string, unknown>;
   createdAt: string;
+}
+
+function maskEmail(email: string): string {
+  if (!email) return '••••••••';
+  const atIdx = email.indexOf('@');
+  if (atIdx <= 0) return '••••••••';
+  return '••••••••@••••••';
 }
 
 export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
@@ -38,6 +45,45 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
     role: 'petugas' as UserRole,
   });
   const [savingInvite, setSavingInvite] = useState(false);
+
+  const [revealedUserIds, setRevealedUserIds] = useState<Set<number>>(() => new Set());
+  const [revealedLogIds, setRevealedLogIds] = useState<Set<number>>(() => new Set());
+
+  const toggleUserEmail = (id: number) => {
+    setRevealedUserIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleLogEmail = (id: number) => {
+    setRevealedLogIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allUsersRevealed = users.length > 0 && users.every((u) => revealedUserIds.has(u.id));
+  const toggleAllUserEmails = () => {
+    if (allUsersRevealed) {
+      setRevealedUserIds(new Set());
+    } else {
+      setRevealedUserIds(new Set(users.map((u) => u.id)));
+    }
+  };
+
+  const allLogsRevealed = logs.length > 0 && logs.every((l) => revealedLogIds.has(l.id));
+  const toggleAllLogEmails = () => {
+    if (allLogsRevealed) {
+      setRevealedLogIds(new Set());
+    } else {
+      setRevealedLogIds(new Set(logs.map((l) => l.id)));
+    }
+  };
 
   const loadData = useCallback(
     async (silent = false, bypassCache = false) => {
@@ -181,13 +227,30 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
 
       {/* Users Table */}
       <MotionCard index={0} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-sky-600" />
-          <AnimatedHeading
-            as="h2"
-            text="Daftar Akun & Role Pengguna"
-            className="text-sm font-bold text-slate-900"
-          />
+        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-sky-600" />
+            <AnimatedHeading
+              as="h2"
+              text="Daftar Akun & Role Pengguna"
+              className="text-sm font-bold text-slate-900"
+            />
+          </div>
+          {users.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAllUserEmails}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md cursor-pointer transition-colors"
+              title={allUsersRevealed ? 'Sembunyikan semua email' : 'Tampilkan semua email'}
+            >
+              {allUsersRevealed ? (
+                <EyeOff className="w-3.5 h-3.5" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" />
+              )}
+              <span>{allUsersRevealed ? 'Tutup Semua' : 'Lihat Semua'}</span>
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -208,12 +271,32 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
                 users.map((u) => {
                   const isSelf = u.id === profile?.id;
                   const isPending = u.uid.startsWith('pending:');
+                  const isEmailVisible = revealedUserIds.has(u.id);
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 font-semibold text-slate-900">
                         {u.fullName} {isSelf ? '(Anda)' : ''}
                       </td>
-                      <td className="py-3 px-4 text-slate-600">{u.email}</td>
+                      <td className="py-3 px-4 text-slate-600">
+                        <div className="inline-flex items-center gap-2">
+                          <span className={isEmailVisible ? 'tabular-nums' : 'tracking-wider text-slate-400 select-none'}>
+                            {isEmailVisible ? u.email : maskEmail(u.email)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserEmail(u.id)}
+                            className="p-1 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-md cursor-pointer transition-colors"
+                            aria-label={isEmailVisible ? `Sembunyikan email ${u.fullName}` : `Tampilkan email ${u.fullName}`}
+                            title={isEmailVisible ? 'Sembunyikan email' : 'Tampilkan email'}
+                          >
+                            {isEmailVisible ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
                       <td className="py-3 px-4 text-slate-500">
                         {isPending ? 'Menunggu login pertama' : 'Terverifikasi'}
                       </td>
@@ -255,13 +338,30 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
 
       {/* Audit Logs */}
       <MotionCard index={1} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2">
-          <Activity className="w-4 h-4 text-emerald-600" />
-          <AnimatedHeading
-            as="h2"
-            text="Audit Log Aktivitas Terbaru"
-            className="text-sm font-bold text-slate-900"
-          />
+        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-emerald-600" />
+            <AnimatedHeading
+              as="h2"
+              text="Audit Log Aktivitas Terbaru"
+              className="text-sm font-bold text-slate-900"
+            />
+          </div>
+          {logs.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAllLogEmails}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md cursor-pointer transition-colors"
+              title={allLogsRevealed ? 'Sembunyikan semua email' : 'Tampilkan semua email'}
+            >
+              {allLogsRevealed ? (
+                <EyeOff className="w-3.5 h-3.5" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" />
+              )}
+              <span>{allLogsRevealed ? 'Tutup Semua' : 'Lihat Semua'}</span>
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -285,15 +385,41 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/60">
-                    <td className="py-2.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
-                      {formatDateTime(log.createdAt)}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <span className="font-medium text-slate-900">{log.userEmail}</span> ·{' '}
-                      <span className="text-slate-500 uppercase">{log.userRole}</span>
-                    </td>
+                logs.map((log) => {
+                  const isLogEmailVisible = revealedLogIds.has(log.id);
+                  return (
+                    <tr key={log.id} className="hover:bg-slate-50/60">
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                        {formatDateTime(log.createdAt)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="inline-flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={
+                              isLogEmailVisible
+                                ? 'font-medium text-slate-900'
+                                : 'font-medium tracking-wider text-slate-400 select-none'
+                            }
+                          >
+                            {isLogEmailVisible ? log.userEmail : maskEmail(log.userEmail)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleLogEmail(log.id)}
+                            className="p-0.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded cursor-pointer transition-colors"
+                            aria-label={isLogEmailVisible ? 'Sembunyikan email pengguna' : 'Tampilkan email pengguna'}
+                            title={isLogEmailVisible ? 'Sembunyikan email' : 'Tampilkan email'}
+                          >
+                            {isLogEmailVisible ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <span className="text-slate-400">·</span>
+                          <span className="text-slate-500 uppercase">{log.userRole}</span>
+                        </div>
+                      </td>
                     <td className="py-2.5 px-4 font-mono font-semibold text-sky-700">
                       {log.action}
                     </td>
@@ -304,7 +430,8 @@ export function AdminSettingsPage({ isActive = true }: { isActive?: boolean }) {
                       {JSON.stringify(log.details)}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
