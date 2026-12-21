@@ -976,7 +976,7 @@ app.post('/api/stock/in', requireAuth, async (req: AuthRequest, res) => {
     res.status(201).json(result);
   } catch (error: unknown) {
     console.error('Error in POST /api/stock/in:', error);
-    const msg = error instanceof Error ? error.message : 'Gagal mencatat stok masuk.';
+    const msg = getSafeErrorMessage(error, 'Gagal mencatat stok masuk.');
     res.status(400).json({ error: msg });
   }
 });
@@ -996,7 +996,7 @@ app.post('/api/stock/out', requireAuth, async (req: AuthRequest, res) => {
     res.status(201).json(result);
   } catch (error: unknown) {
     console.error('Error in POST /api/stock/out:', error);
-    const msg = error instanceof Error ? error.message : 'Gagal mencatat stok keluar.';
+    const msg = getSafeErrorMessage(error, 'Gagal mencatat stok keluar.');
     res.status(400).json({ error: msg });
   }
 });
@@ -1385,83 +1385,124 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
 
     const output = calculateTopsis(candidates, criteriaConfigs);
 
-    const savedRun = await db.transaction(async (tx) => {
-      const [run] = await tx
-        .insert(topsisRuns)
-        .values({
-          title,
-          periodStart,
-          periodEnd,
-          createdByUid: req.profile!.uid,
-          createdByName: req.profile!.fullName,
-          weightsSnapshot: Object.fromEntries(output.criteria.map((c) => [c.code, c.weight])),
-          idealPositive: output.idealPositive,
-          idealNegative: output.idealNegative,
-          totalAlternatives: output.results.length,
-          notes,
-        })
-        .returning();
+    const saveTopsisRunTransaction = async (useFull10Cols: boolean) => {
+      return await db.transaction(async (tx) => {
+        const [run] = await tx
+          .insert(topsisRuns)
+          .values({
+            title,
+            periodStart,
+            periodEnd,
+            createdByUid: req.profile!.uid,
+            createdByName: req.profile!.fullName,
+            weightsSnapshot: Object.fromEntries(output.criteria.map((c) => [c.code, c.weight])),
+            idealPositive: output.idealPositive,
+            idealNegative: output.idealNegative,
+            totalAlternatives: output.results.length,
+            notes,
+          })
+          .returning();
 
-      const insertedResults = await tx
-        .insert(topsisResults)
-        .values(
-          output.results.map((r) => ({
-            runId: run.id,
-            medicineId: r.medicineId,
-            medicinePlu: r.medicinePlu,
-            medicineName: r.medicineName,
-            unit: r.unit,
-            rawSales: r.rawSales,
-            rawStock: r.rawStock,
-            rawLeadTime: r.rawLeadTime,
-            rawExpiryMonths: r.rawExpiryMonths,
-            rawPurchasePrice: r.rawPurchasePrice,
-            rawStockRatio: r.rawStockRatio,
-            rawTxFrequency: r.rawTxFrequency,
-            rawMarginPercent: r.rawMarginPercent,
-            rawCategoryCriticality: r.rawCategoryCriticality,
-            rawSalesValue: r.rawSalesValue,
-            scoreK1: r.scoreK1,
-            scoreK2: r.scoreK2,
-            scoreK3: r.scoreK3,
-            scoreK4: r.scoreK4,
-            scoreK5: r.scoreK5,
-            scoreK6: r.scoreK6,
-            scoreK7: r.scoreK7,
-            scoreK8: r.scoreK8,
-            scoreK9: r.scoreK9,
-            scoreK10: r.scoreK10,
-            normK1: r.normK1,
-            normK2: r.normK2,
-            normK3: r.normK3,
-            normK4: r.normK4,
-            normK5: r.normK5,
-            normK6: r.normK6,
-            normK7: r.normK7,
-            normK8: r.normK8,
-            normK9: r.normK9,
-            normK10: r.normK10,
-            weightedK1: r.weightedK1,
-            weightedK2: r.weightedK2,
-            weightedK3: r.weightedK3,
-            weightedK4: r.weightedK4,
-            weightedK5: r.weightedK5,
-            weightedK6: r.weightedK6,
-            weightedK7: r.weightedK7,
-            weightedK8: r.weightedK8,
-            weightedK9: r.weightedK9,
-            weightedK10: r.weightedK10,
-            distancePositive: r.distancePositive,
-            distanceNegative: r.distanceNegative,
-            preferenceValue: r.preferenceValue,
-            rank: r.rank,
-            priorityLabel: r.priorityLabel,
-          })),
-        )
-        .returning();
+        if (useFull10Cols) {
+          await tx
+            .insert(topsisResults)
+            .values(
+              output.results.map((r) => ({
+                runId: run.id,
+                medicineId: r.medicineId,
+                medicinePlu: r.medicinePlu,
+                medicineName: r.medicineName,
+                unit: r.unit,
+                rawSales: r.rawSales,
+                rawStock: r.rawStock,
+                rawLeadTime: r.rawLeadTime,
+                rawExpiryMonths: r.rawExpiryMonths,
+                rawPurchasePrice: r.rawPurchasePrice,
+                rawStockRatio: r.rawStockRatio,
+                rawTxFrequency: r.rawTxFrequency,
+                rawMarginPercent: r.rawMarginPercent,
+                rawCategoryCriticality: r.rawCategoryCriticality,
+                rawSalesValue: r.rawSalesValue,
+                scoreK1: r.scoreK1,
+                scoreK2: r.scoreK2,
+                scoreK3: r.scoreK3,
+                scoreK4: r.scoreK4,
+                scoreK5: r.scoreK5,
+                scoreK6: r.scoreK6,
+                scoreK7: r.scoreK7,
+                scoreK8: r.scoreK8,
+                scoreK9: r.scoreK9,
+                scoreK10: r.scoreK10,
+                normK1: r.normK1,
+                normK2: r.normK2,
+                normK3: r.normK3,
+                normK4: r.normK4,
+                normK5: r.normK5,
+                normK6: r.normK6,
+                normK7: r.normK7,
+                normK8: r.normK8,
+                normK9: r.normK9,
+                normK10: r.normK10,
+                weightedK1: r.weightedK1,
+                weightedK2: r.weightedK2,
+                weightedK3: r.weightedK3,
+                weightedK4: r.weightedK4,
+                weightedK5: r.weightedK5,
+                weightedK6: r.weightedK6,
+                weightedK7: r.weightedK7,
+                weightedK8: r.weightedK8,
+                weightedK9: r.weightedK9,
+                weightedK10: r.weightedK10,
+                distancePositive: r.distancePositive,
+                distanceNegative: r.distanceNegative,
+                preferenceValue: r.preferenceValue,
+                rank: r.rank,
+                priorityLabel: r.priorityLabel,
+              })),
+            )
+            .returning({ id: topsisResults.id });
+        } else {
+          // Use explicit parameterized INSERT so Drizzle does not emit K6-K10 columns with DEFAULT.
+          const rowChunks = output.results.map(
+            (r) => sql`(
+              ${run.id}, ${r.medicineId}, ${r.medicinePlu}, ${r.medicineName}, ${r.unit},
+              ${r.rawSales}, ${r.rawStock}, ${r.rawLeadTime}, ${r.rawExpiryMonths}, ${r.rawPurchasePrice},
+              ${r.scoreK1}, ${r.scoreK2}, ${r.scoreK3}, ${r.scoreK4}, ${r.scoreK5},
+              ${r.normK1}, ${r.normK2}, ${r.normK3}, ${r.normK4}, ${r.normK5},
+              ${r.weightedK1}, ${r.weightedK2}, ${r.weightedK3}, ${r.weightedK4}, ${r.weightedK5},
+              ${r.distancePositive}, ${r.distanceNegative}, ${r.preferenceValue}, ${r.rank}, ${r.priorityLabel}
+            )`,
+          );
+          await tx.execute(sql`
+            INSERT INTO topsis_results (
+              run_id, medicine_id, medicine_plu, medicine_name, unit,
+              raw_sales, raw_stock, raw_lead_time, raw_expiry_months, raw_purchase_price,
+              score_k1, score_k2, score_k3, score_k4, score_k5,
+              norm_k1, norm_k2, norm_k3, norm_k4, norm_k5,
+              weighted_k1, weighted_k2, weighted_k3, weighted_k4, weighted_k5,
+              distance_positive, distance_negative, preference_value, rank, priority_label
+            ) VALUES ${sql.join(rowChunks, sql`, `)}
+          `);
+        }
 
-      return { run, results: insertedResults };
-    });
+        return { run };
+      });
+    };
+
+    let useFull10Cols = await hasTopsis10Columns();
+    let savedRun: { run: typeof topsisRuns.$inferSelect };
+    try {
+      savedRun = await saveTopsisRunTransaction(useFull10Cols);
+    } catch (txErr) {
+      if (useFull10Cols && isUndefinedColumnError(txErr)) {
+        topsis10ColumnsReady = false;
+        useFull10Cols = false;
+        console.warn('Retrying POST /api/topsis/run insert with core K1-K5 columns (missing K6-K10 columns).');
+        savedRun = await saveTopsisRunTransaction(false);
+      } else {
+        throw txErr;
+      }
+    }
 
     await recordAuditLog({
       userUid: req.profile!.uid,
@@ -1474,6 +1515,7 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
         title,
         totalAlternatives: output.results.length,
         topRankMedicine: output.results[0]?.medicineName,
+        schemaMode: useFull10Cols ? '10-criteria' : 'legacy-k1-k5-fallback',
       },
     });
 
@@ -1487,8 +1529,11 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
     });
   } catch (error: unknown) {
     console.error('Error in POST /api/topsis/run:', error);
-    const msg = error instanceof Error ? error.message : 'Gagal menjalankan perhitungan TOPSIS.';
-    res.status(400).json({ error: msg });
+    const msg = getSafeErrorMessage(
+      error,
+      'Gagal menyimpan hasil perhitungan TOPSIS. Pastikan koneksi dan skema database sudah diperbarui.',
+    );
+    res.status(500).json({ error: msg });
   }
 });
 
@@ -1507,11 +1552,102 @@ app.get('/api/topsis/runs', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
+function getSafeErrorMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message || '';
+  if (
+    !msg ||
+    /failed query:|insert into|select .* from|update .* set|delete from|relation .* does not exist|column .* does not exist|params:|econn|timeout|syntax error/i.test(
+      msg,
+    )
+  ) {
+    return fallback;
+  }
+  return msg.length > 220 ? fallback : msg;
+}
+
 function isUndefinedColumnError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const e = err as { code?: unknown; cause?: { code?: unknown }; message?: unknown };
+  const e = err as {
+    code?: unknown;
+    cause?: { code?: unknown; message?: unknown };
+    message?: unknown;
+  };
   if (e.code === '42703' || e.cause?.code === '42703') return true;
-  return /column .* does not exist/i.test(String(e.message || ''));
+  const combined = `${String(e.message || '')} ${String(e.cause?.message || '')}`;
+  return /column .* does not exist/i.test(combined);
+}
+
+const TOPSIS_10_EXTRA_COLUMN_COUNT = 20;
+let topsis10ColumnsReady = false;
+let topsis10MigrationAttempted = false;
+
+async function countTopsis10Columns(): Promise<number> {
+  const result = await db.execute(sql`
+    SELECT COUNT(*)::int AS col_count
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'topsis_results'
+      AND column_name IN (
+        'raw_stock_ratio', 'raw_tx_frequency', 'raw_margin_percent', 'raw_category_criticality', 'raw_sales_value',
+        'score_k6', 'score_k7', 'score_k8', 'score_k9', 'score_k10',
+        'norm_k6', 'norm_k7', 'norm_k8', 'norm_k9', 'norm_k10',
+        'weighted_k6', 'weighted_k7', 'weighted_k8', 'weighted_k9', 'weighted_k10'
+      )
+  `);
+  const rows = (result as { rows?: Array<{ col_count?: unknown }> }).rows ?? [];
+  return Number(rows[0]?.col_count ?? 0);
+}
+
+async function hasTopsis10Columns(): Promise<boolean> {
+  if (topsis10ColumnsReady) return true;
+  try {
+    const count = await countTopsis10Columns();
+    if (count >= TOPSIS_10_EXTRA_COLUMN_COUNT) {
+      topsis10ColumnsReady = true;
+      return true;
+    }
+
+    if (!topsis10MigrationAttempted) {
+      topsis10MigrationAttempted = true;
+      try {
+        await db.execute(sql`
+          ALTER TABLE topsis_results
+            ADD COLUMN IF NOT EXISTS raw_stock_ratio DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS raw_tx_frequency DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS raw_margin_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS raw_category_criticality DOUBLE PRECISION NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS raw_sales_value DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS score_k6 INTEGER NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS score_k7 INTEGER NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS score_k8 INTEGER NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS score_k9 INTEGER NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS score_k10 INTEGER NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS norm_k6 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS norm_k7 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS norm_k8 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS norm_k9 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS norm_k10 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS weighted_k6 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS weighted_k7 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS weighted_k8 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS weighted_k9 DOUBLE PRECISION NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS weighted_k10 DOUBLE PRECISION NOT NULL DEFAULT 0
+        `);
+        const afterCount = await countTopsis10Columns();
+        if (afterCount >= TOPSIS_10_EXTRA_COLUMN_COUNT) {
+          topsis10ColumnsReady = true;
+          return true;
+        }
+      } catch (migrationErr) {
+        console.warn('Auto-migration topsis_results K6-K10 skipped (using K1-K5 fallback):', migrationErr);
+      }
+    }
+    return false;
+  } catch (err) {
+    console.warn('Failed to inspect topsis_results schema:', err);
+    return false;
+  }
 }
 
 async function queryTopsisResultsCompat(runId: number, search = '') {
