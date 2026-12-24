@@ -128,161 +128,496 @@ export interface TopsisCalculationOutput {
   results: TopsisAlternativeResult[];
 }
 
-export const DEFAULT_TOPSIS_CRITERIA: TopsisCriterionConfig[] = [
-  {
-    code: 'K1',
-    name: 'Jumlah Penjualan',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 5,
-    description: 'Volume penjualan/stok keluar obat pada periode analisis.',
-  },
-  {
-    code: 'K2',
-    name: 'Sisa Stok Fisik',
-    originalType: 'cost',
-    calculationType: 'benefit',
-    weight: 5,
-    description:
-      'Jenis asli Cost sesuai penelitian; skor konversi tertinggi (stok paling kritis) diproses sebagai nilai prioritas Benefit agar tidak terjadi pembalikan ganda.',
-  },
-  {
-    code: 'K3',
-    name: 'Lead Time',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 3,
-    description: 'Lama waktu tunggu pengiriman dari supplier (hari).',
-  },
-  {
-    code: 'K4',
-    name: 'Masa Kedaluwarsa',
-    originalType: 'cost',
-    calculationType: 'benefit',
-    weight: 4,
-    description:
-      'Jenis asli Cost; semakin pendek sisa masa kedaluwarsa batch terdekat (bulan), semakin tinggi skor konversi prioritas Benefit.',
-  },
-  {
-    code: 'K5',
-    name: 'Harga Beli',
-    originalType: 'cost',
-    calculationType: 'benefit',
-    weight: 2,
-    description:
-      'Jenis asli Cost; harga beli satuan dari supplier (Rp) yang lebih ekonomis mendapat skor konversi prioritas Benefit lebih tinggi.',
-  },
-  {
-    code: 'K6',
-    name: 'Rasio Stok vs Minimum',
-    originalType: 'cost',
-    calculationType: 'benefit',
-    weight: 4,
-    description:
-      'Jenis asli Cost; persentase sisa stok terhadap batas minimum (semakin defisit semakin tinggi skor prioritas Benefit).',
-  },
-  {
-    code: 'K7',
-    name: 'Frekuensi Transaksi Keluar',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 3,
-    description:
-      'Jumlah kejadian transaksi keluar pada periode analisis untuk mengukur konsistensi perputaran obat.',
-  },
-  {
-    code: 'K8',
-    name: 'Margin Keuntungan',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 3,
-    description:
-      'Persentase margin harga jual terhadap harga beli untuk memprioritaskan obat bernilai tambah tinggi.',
-  },
-  {
-    code: 'K9',
-    name: 'Kekritisan Kategori Obat',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 4,
-    description:
-      'Tingkat urgensi klinis kategori obat (antibiotik & obat kronis mendapat skor tertinggi).',
-  },
-  {
-    code: 'K10',
-    name: 'Nilai Penjualan (Omzet)',
-    originalType: 'benefit',
-    calculationType: 'benefit',
-    weight: 2,
-    description:
-      'Total nilai omzet stok keluar pada periode analisis (Rp) untuk mencegah kehilangan pendapatan akibat stockout.',
-  },
+export interface CriterionScoreTier {
+  score: 1 | 2 | 3 | 4 | 5;
+  label: string;
+  /** Lower bound (inclusive if minInclusive !== false) */
+  min?: number;
+  /** Upper bound (inclusive if maxInclusive !== false) */
+  max?: number;
+  minInclusive?: boolean;
+  maxInclusive?: boolean;
+  note?: string;
+}
+
+export interface CriterionScoreRuleConfig {
+  code: TopsisCriterionCode;
+  name: string;
+  shortLabel: string;
+  originalType: 'benefit' | 'cost';
+  calculationType: 'benefit';
+  defaultWeight: number;
+  unit: string;
+  description: string;
+  directionNote: string;
+  nullHandlingNote: string;
+  allowNegative?: boolean;
+  /** Ordered from score 1 to score 5 for documentation display */
+  tiers: [
+    CriterionScoreTier,
+    CriterionScoreTier,
+    CriterionScoreTier,
+    CriterionScoreTier,
+    CriterionScoreTier,
+  ];
+}
+
+export interface CriterionScoreEvaluation {
+  code: TopsisCriterionCode;
+  shortLabel: string;
+  rawValue: number;
+  formattedValue: string;
+  score: number;
+  autoScore: number;
+  tierLabel: string;
+  isOverridden: boolean;
+  explanation: string;
+}
+
+export const K9_CATEGORY_CRITICALITY_LEGEND: ReadonlyArray<{
+  level: 1 | 2 | 3 | 4 | 5;
+  label: string;
+  categories: string;
+}> = [
+  { level: 5, label: 'Sangat Kritis', categories: 'Antibiotik (KAT-02) & Kronis/Metabolik (KAT-05)' },
+  { level: 4, label: 'Kritis', categories: 'Analgesik (KAT-01) & Pernapasan/Flu (KAT-03)' },
+  { level: 3, label: 'Sedang', categories: 'Saluran Pencernaan (KAT-04)' },
+  { level: 2, label: 'Rendah', categories: 'Topikal (KAT-07) & Alkes/Ibu/Bayi (KAT-08)' },
+  { level: 1, label: 'Sangat Rendah', categories: 'Vitamin, Suplemen, Herbal & Lainnya' },
 ];
 
-// Parameter skor 1-5 sesuai dokumen penelitian (K1-K5)
-export function scoreK1Sales(sales: number): number {
-  if (sales > 500) return 5;
-  if (sales >= 301) return 4;
-  if (sales >= 151) return 3;
-  if (sales >= 51) return 2;
-  return 1;
+/**
+ * Konfigurasi terpusat aturan konversi nilai aktual -> skor 1–5 untuk seluruh kriteria K1–K10.
+ * Semua kriteria diproses sebagai BENEFIT (SKOR KONVERSI) di matriks TOPSIS untuk menghindari pembalikan ganda.
+ * Batas kontinu non-overlap digunakan agar nilai desimal maupun null/0 selalu tepat masuk ke 1 rentang.
+ */
+export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRuleConfig> = {
+  K1: {
+    code: 'K1',
+    name: 'Jumlah Penjualan',
+    shortLabel: 'Jual',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 5,
+    unit: 'unit',
+    description: 'Volume penjualan/stok keluar obat pada periode analisis.',
+    directionNote: 'Makin tinggi jumlah terjual → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 unit → Skor 1.',
+    tiers: [
+      { score: 1, label: '0–50', min: 0, max: 50, minInclusive: true, maxInclusive: true },
+      { score: 2, label: '51–150', min: 50, max: 150, minInclusive: false, maxInclusive: true },
+      { score: 3, label: '151–250', min: 150, max: 250, minInclusive: false, maxInclusive: true },
+      { score: 4, label: '251–500', min: 250, max: 500, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '>500', min: 500, minInclusive: false },
+    ],
+  },
+  K2: {
+    code: 'K2',
+    name: 'Sisa Stok Fisik',
+    shortLabel: 'Stok',
+    originalType: 'cost',
+    calculationType: 'benefit',
+    defaultWeight: 5,
+    unit: 'unit',
+    description:
+      'Jenis asli Cost; skor konversi tertinggi (stok paling kritis = 0) diproses sebagai nilai prioritas Benefit agar tidak terjadi pembalikan ganda.',
+    directionNote: 'Cost → dibalik: makin sedikit/habis stok → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 unit (kritis) → Skor 5.',
+    tiers: [
+      { score: 1, label: '>50', min: 50, minInclusive: false },
+      { score: 2, label: '26–50', min: 25, max: 50, minInclusive: false, maxInclusive: true },
+      { score: 3, label: '11–25', min: 10, max: 25, minInclusive: false, maxInclusive: true },
+      { score: 4, label: '1–10', min: 0, max: 10, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '0', max: 0, maxInclusive: true, note: 'Stok habis / kritis' },
+    ],
+  },
+  K3: {
+    code: 'K3',
+    name: 'Lead Time',
+    shortLabel: 'Lead Time',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 3,
+    unit: 'hari',
+    description: 'Lama waktu tunggu pengiriman dari supplier (hari).',
+    directionNote: 'Makin lama waktu kirim → makin prioritas dipesan lebih awal (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 hari → Skor 1.',
+    tiers: [
+      { score: 1, label: '0–1', min: 0, max: 1, minInclusive: true, maxInclusive: true },
+      { score: 2, label: '2–3', min: 1, max: 3, minInclusive: false, maxInclusive: true },
+      { score: 3, label: '4–5', min: 3, max: 5, minInclusive: false, maxInclusive: true },
+      { score: 4, label: '6–7', min: 5, max: 7, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '>7', min: 7, minInclusive: false },
+    ],
+  },
+  K4: {
+    code: 'K4',
+    name: 'Masa Kedaluwarsa',
+    shortLabel: 'ED',
+    originalType: 'cost',
+    calculationType: 'benefit',
+    defaultWeight: 4,
+    unit: 'bulan',
+    description:
+      'Jenis asli Cost; semakin pendek sisa masa kedaluwarsa batch terdekat (bulan), semakin tinggi skor konversi prioritas Benefit.',
+    directionNote: 'Cost → dibalik: sisa ED makin pendek (≤3 bln) → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Data tanggal ED kosong diestimasi 12 bln (Skor 3); nilai eksplisit 0 bln → Skor 5.',
+    tiers: [
+      { score: 1, label: '>24', min: 24, minInclusive: false },
+      { score: 2, label: '13–24', min: 12, max: 24, minInclusive: false, maxInclusive: true },
+      { score: 3, label: '7–12', min: 6, max: 12, minInclusive: false, maxInclusive: true },
+      { score: 4, label: '4–6', min: 3, max: 6, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '≤3', max: 3, maxInclusive: true, note: 'Mendekati ED' },
+    ],
+  },
+  K5: {
+    code: 'K5',
+    name: 'Harga Beli',
+    shortLabel: 'Harga Beli',
+    originalType: 'cost',
+    calculationType: 'benefit',
+    defaultWeight: 2,
+    unit: 'Rp',
+    description:
+      'Jenis asli Cost; harga beli satuan dari supplier (Rp) yang lebih ekonomis mendapat skor konversi prioritas Benefit lebih tinggi.',
+    directionNote: 'Cost → dibalik: harga beli makin ekonomis (≤Rp5.000) → skor makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/0 pada database diestimasi 78% harga jual; angka 0 murni → Skor 5.',
+    tiers: [
+      { score: 1, label: '>100.000', min: 100_000, minInclusive: false },
+      {
+        score: 2,
+        label: '50.001–100.000',
+        min: 50_000,
+        max: 100_000,
+        minInclusive: false,
+        maxInclusive: true,
+      },
+      {
+        score: 3,
+        label: '20.001–50.000',
+        min: 20_000,
+        max: 50_000,
+        minInclusive: false,
+        maxInclusive: true,
+      },
+      {
+        score: 4,
+        label: '5.001–20.000',
+        min: 5_000,
+        max: 20_000,
+        minInclusive: false,
+        maxInclusive: true,
+      },
+      { score: 5, label: '≤5.000', max: 5_000, maxInclusive: true, note: 'Paling ekonomis' },
+    ],
+  },
+  K6: {
+    code: 'K6',
+    name: 'Rasio Stok vs Minimum',
+    shortLabel: 'Rasio Stok',
+    originalType: 'cost',
+    calculationType: 'benefit',
+    defaultWeight: 4,
+    unit: '%',
+    description:
+      'Jenis asli Cost; persentase sisa stok terhadap batas minimum (semakin defisit semakin tinggi skor prioritas Benefit).',
+    directionNote: 'Cost → dibalik: makin defisit (<25%, termasuk 0%) → skor makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0% dianggap 0% (defisit penuh) → Skor 5.',
+    tiers: [
+      { score: 1, label: '≥100%', min: 100, minInclusive: true },
+      { score: 2, label: '75–99.9%', min: 75, max: 100, minInclusive: true, maxInclusive: false },
+      { score: 3, label: '50–74.9%', min: 50, max: 75, minInclusive: true, maxInclusive: false },
+      { score: 4, label: '25–49.9%', min: 25, max: 50, minInclusive: true, maxInclusive: false },
+      { score: 5, label: '<25%', max: 25, maxInclusive: false, note: 'Termasuk 0%' },
+    ],
+  },
+  K7: {
+    code: 'K7',
+    name: 'Frekuensi Transaksi Keluar',
+    shortLabel: 'Frekuensi',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 3,
+    unit: 'kali',
+    description:
+      'Jumlah kejadian transaksi keluar pada periode analisis untuk mengukur konsistensi perputaran obat.',
+    directionNote: 'Makin sering transaksi keluar → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 kali → Skor 1.',
+    tiers: [
+      { score: 1, label: '0–1', min: 0, max: 1, minInclusive: true, maxInclusive: true },
+      { score: 2, label: '2–3', min: 1, max: 3, minInclusive: false, maxInclusive: true },
+      { score: 3, label: '4–6', min: 3, max: 6, minInclusive: false, maxInclusive: true },
+      { score: 4, label: '7–10', min: 6, max: 10, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '>10', min: 10, minInclusive: false },
+    ],
+  },
+  K8: {
+    code: 'K8',
+    name: 'Margin Keuntungan',
+    shortLabel: 'Margin',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 3,
+    unit: '%',
+    description:
+      'Persentase margin harga jual terhadap harga beli untuk memprioritaskan obat bernilai tambah tinggi.',
+    directionNote: 'Makin besar persentase margin → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong → 0% (<5%) → Skor 1. Margin negatif tetap diproses → Skor 1.',
+    allowNegative: true,
+    tiers: [
+      { score: 1, label: '<5%', max: 5, maxInclusive: false },
+      { score: 2, label: '5–9.9%', min: 5, max: 10, minInclusive: true, maxInclusive: false },
+      { score: 3, label: '10–14.9%', min: 10, max: 15, minInclusive: true, maxInclusive: false },
+      { score: 4, label: '15–24.9%', min: 15, max: 25, minInclusive: true, maxInclusive: false },
+      { score: 5, label: '≥25%', min: 25, minInclusive: true },
+    ],
+  },
+  K9: {
+    code: 'K9',
+    name: 'Kekritisan Kategori Obat',
+    shortLabel: 'Kekritisan',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 4,
+    unit: 'level',
+    description:
+      'Tingkat urgensi klinis kategori obat (antibiotik & obat kronis mendapat skor tertinggi).',
+    directionNote: 'Makin kritis kategori klinis obat → skor makin tinggi (Lv.5 = 5).',
+    nullHandlingNote: 'Nilai null/0 atau tidak dikenal dibulatkan ke Lv.1 → Skor 1.',
+    tiers: [
+      { score: 1, label: 'Lv.1', min: 1, max: 1, minInclusive: true, maxInclusive: true },
+      { score: 2, label: 'Lv.2', min: 2, max: 2, minInclusive: true, maxInclusive: true },
+      { score: 3, label: 'Lv.3', min: 3, max: 3, minInclusive: true, maxInclusive: true },
+      { score: 4, label: 'Lv.4', min: 4, max: 4, minInclusive: true, maxInclusive: true },
+      { score: 5, label: 'Lv.5', min: 5, max: 5, minInclusive: true, maxInclusive: true },
+    ],
+  },
+  K10: {
+    code: 'K10',
+    name: 'Nilai Penjualan (Omzet)',
+    shortLabel: 'Omzet',
+    originalType: 'benefit',
+    calculationType: 'benefit',
+    defaultWeight: 2,
+    unit: 'Rp',
+    description:
+      'Total nilai omzet stok keluar pada periode analisis (Rp) untuk mencegah kehilangan pendapatan akibat stockout.',
+    directionNote: 'Makin tinggi omzet penjualan → skor prioritas makin tinggi (5).',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap Rp 0 (<250.000) → Skor 1.',
+    tiers: [
+      { score: 1, label: '<250.000', max: 250_000, maxInclusive: false },
+      {
+        score: 2,
+        label: '250.000–999.999',
+        min: 250_000,
+        max: 1_000_000,
+        minInclusive: true,
+        maxInclusive: false,
+      },
+      {
+        score: 3,
+        label: '1.000.000–2.999.999',
+        min: 1_000_000,
+        max: 3_000_000,
+        minInclusive: true,
+        maxInclusive: false,
+      },
+      {
+        score: 4,
+        label: '3.000.000–9.999.999',
+        min: 3_000_000,
+        max: 10_000_000,
+        minInclusive: true,
+        maxInclusive: false,
+      },
+      { score: 5, label: '≥10.000.000', min: 10_000_000, minInclusive: true },
+    ],
+  },
+};
+
+export const DEFAULT_TOPSIS_CRITERIA: TopsisCriterionConfig[] = TOPSIS_CRITERIA_CODES.map(
+  (code) => {
+    const r = CRITERIA_SCORE_RULES[code];
+    return {
+      code: r.code,
+      name: r.name,
+      originalType: r.originalType,
+      calculationType: r.calculationType,
+      weight: r.defaultWeight,
+      description: r.description,
+    };
+  },
+);
+
+const idrFormatter = new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 0,
+});
+
+const numFmt0 = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
+const numFmt1 = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+const numFmt2 = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+
+function formatBoundarySafePercent(val: number, boundaries: number[]): string {
+  if (Number.isInteger(val)) return `${val}%`;
+  const nearBoundary = boundaries.some((b) => val >= b - 0.1 && val < b);
+  return `${nearBoundary ? val.toFixed(2) : val.toFixed(1)}%`;
 }
 
-export function scoreK2Stock(stock: number): number {
-  if (stock <= 5) return 5;
-  if (stock <= 20) return 4;
-  if (stock <= 50) return 3;
-  if (stock <= 100) return 2;
-  return 1;
+function normalizeRuleRawValue(code: TopsisCriterionCode, rawValue: number | null | undefined): number {
+  const num = Number(rawValue ?? 0);
+  if (!Number.isFinite(num)) return code === 'K9' ? 1 : 0;
+  if (code === 'K9') return Math.max(1, Math.min(5, Math.round(num)));
+  const rule = CRITERIA_SCORE_RULES[code];
+  return rule.allowNegative ? num : Math.max(0, num);
 }
 
-export function scoreK3LeadTime(days: number): number {
-  if (days > 5) return 5;
-  if (days >= 4) return 4;
-  if (days >= 2) return 3;
-  if (days >= 1) return 2;
-  return 1; // Hari yang sama atau < 12 jam
+/** Formatter tunggal untuk tampilan nilai aktual di tabel maupun tooltip konversi skor */
+export function formatCriterionRawValue(
+  code: TopsisCriterionCode,
+  rawValue: number | null | undefined,
+): string {
+  const v = normalizeRuleRawValue(code, rawValue);
+  switch (code) {
+    case 'K1':
+    case 'K2':
+      return `${(Number.isInteger(v) ? numFmt0 : numFmt2).format(v)} unit`;
+    case 'K3':
+      return `${(Number.isInteger(v) ? numFmt0 : numFmt1).format(v)} hari`;
+    case 'K4':
+      return `${(Number.isInteger(v) ? numFmt0 : numFmt1).format(v)} bulan`;
+    case 'K5':
+    case 'K10':
+      return idrFormatter.format(Math.round(v));
+    case 'K6':
+      return formatBoundarySafePercent(v, [25, 50, 75, 100]);
+    case 'K7':
+      return `${numFmt0.format(Math.round(v))} kali`;
+    case 'K8':
+      return formatBoundarySafePercent(v, [5, 10, 15, 25]);
+    case 'K9':
+      return `Lv.${Math.max(1, Math.min(5, Math.round(v)))}`;
+  }
 }
 
-export function scoreK4ExpiryMonths(months: number): number {
-  if (months <= 3) return 5;
-  if (months <= 6) return 4;
-  if (months <= 12) return 3;
-  if (months <= 24) return 2;
-  return 1;
+export function getCriterionRawValue(
+  row: {
+    rawSales?: number | null;
+    rawStock?: number | null;
+    rawLeadTime?: number | null;
+    rawExpiryMonths?: number | null;
+    rawPurchasePrice?: number | null;
+    rawStockRatio?: number | null;
+    rawTxFrequency?: number | null;
+    rawMarginPercent?: number | null;
+    rawCategoryCriticality?: number | null;
+    rawSalesValue?: number | null;
+  },
+  code: TopsisCriterionCode,
+): number {
+  switch (code) {
+    case 'K1':
+      return normalizeRuleRawValue('K1', row.rawSales);
+    case 'K2':
+      return normalizeRuleRawValue('K2', row.rawStock);
+    case 'K3':
+      return normalizeRuleRawValue('K3', row.rawLeadTime);
+    case 'K4':
+      return normalizeRuleRawValue('K4', row.rawExpiryMonths);
+    case 'K5':
+      return normalizeRuleRawValue('K5', row.rawPurchasePrice);
+    case 'K6':
+      return normalizeRuleRawValue('K6', row.rawStockRatio);
+    case 'K7':
+      return normalizeRuleRawValue('K7', row.rawTxFrequency);
+    case 'K8':
+      return normalizeRuleRawValue('K8', row.rawMarginPercent);
+    case 'K9':
+      return normalizeRuleRawValue('K9', row.rawCategoryCriticality);
+    case 'K10':
+      return normalizeRuleRawValue('K10', row.rawSalesValue);
+  }
 }
 
-export function scoreK5PurchasePrice(price: number): number {
-  if (price <= 10000) return 5;
-  if (price <= 25000) return 4;
-  if (price <= 50000) return 3;
-  if (price <= 100000) return 2;
-  return 1;
+function matchesTier(val: number, tier: CriterionScoreTier): boolean {
+  const minOk =
+    tier.min === undefined ? true : tier.minInclusive === false ? val > tier.min : val >= tier.min;
+  const maxOk =
+    tier.max === undefined ? true : tier.maxInclusive === false ? val < tier.max : val <= tier.max;
+  return minOk && maxOk;
 }
 
-// Parameter skor 1-5 untuk kriteria tambahan (K6-K10)
-export function scoreK6StockRatio(ratioPercent: number): number {
-  if (ratioPercent <= 25) return 5;
-  if (ratioPercent <= 50) return 4;
-  if (ratioPercent <= 100) return 3;
-  if (ratioPercent <= 200) return 2;
-  return 1;
+/**
+ * Evaluasi tunggal nilai aktual -> skor 1–5 beserta label rentang dan teks penjelasan tooltip.
+ * Sumber data ini digunakan bersama oleh perhitungan backend/frontend, tabel, dan tooltip.
+ */
+export function evaluateCriterionScore(
+  code: TopsisCriterionCode,
+  rawValue: number | null | undefined,
+  overrideScore?: number | null,
+): CriterionScoreEvaluation {
+  const rule = CRITERIA_SCORE_RULES[code];
+  const val = normalizeRuleRawValue(code, rawValue);
+  const matched = rule.tiers.find((t) => matchesTier(val, t)) ?? rule.tiers[0];
+  const formattedValue = formatCriterionRawValue(code, val);
+
+  const hasValidOverride =
+    typeof overrideScore === 'number' &&
+    Number.isFinite(overrideScore) &&
+    overrideScore >= 1 &&
+    overrideScore <= 5;
+  const finalOverride = hasValidOverride ? Math.round(overrideScore) : undefined;
+  const isOverridden = finalOverride !== undefined && finalOverride !== matched.score;
+
+  const explanation = isOverridden
+    ? `${rule.shortLabel}: ${formattedValue} → otomatis ${matched.label} (Skor ${matched.score}) · diubah manual menjadi Skor ${code} = ${finalOverride}`
+    : `${rule.shortLabel}: ${formattedValue} → masuk rentang ${matched.label} → Skor ${code} = ${matched.score}`;
+
+  return {
+    code,
+    shortLabel: rule.shortLabel,
+    rawValue: val,
+    formattedValue,
+    score: finalOverride ?? matched.score,
+    autoScore: matched.score,
+    tierLabel: matched.label,
+    isOverridden,
+    explanation,
+  };
 }
 
-export function scoreK7TxFrequency(txCount: number): number {
-  if (txCount >= 10) return 5;
-  if (txCount >= 6) return 4;
-  if (txCount >= 4) return 3;
-  if (txCount >= 2) return 2;
-  return 1;
+// Fungsi konversi skor 1–5 (seluruhnya terpusat di CRITERIA_SCORE_RULES)
+export function scoreK1Sales(sales: number | null | undefined): number {
+  return evaluateCriterionScore('K1', sales).score;
 }
 
-export function scoreK8MarginPercent(marginPercent: number): number {
-  if (marginPercent >= 35) return 5;
-  if (marginPercent >= 25) return 4;
-  if (marginPercent >= 15) return 3;
-  if (marginPercent >= 10) return 2;
-  return 1;
+export function scoreK2Stock(stock: number | null | undefined): number {
+  return evaluateCriterionScore('K2', stock).score;
+}
+
+export function scoreK3LeadTime(days: number | null | undefined): number {
+  return evaluateCriterionScore('K3', days).score;
+}
+
+export function scoreK4ExpiryMonths(months: number | null | undefined): number {
+  return evaluateCriterionScore('K4', months).score;
+}
+
+export function scoreK5PurchasePrice(price: number | null | undefined): number {
+  return evaluateCriterionScore('K5', price).score;
+}
+
+export function scoreK6StockRatio(ratioPercent: number | null | undefined): number {
+  return evaluateCriterionScore('K6', ratioPercent).score;
+}
+
+export function scoreK7TxFrequency(txCount: number | null | undefined): number {
+  return evaluateCriterionScore('K7', txCount).score;
+}
+
+export function scoreK8MarginPercent(marginPercent: number | null | undefined): number {
+  return evaluateCriterionScore('K8', marginPercent).score;
 }
 
 export function getCategoryCriticalityScore(categoryCode?: string | null): number {
@@ -294,17 +629,12 @@ export function getCategoryCriticalityScore(categoryCode?: string | null): numbe
   return 1; // Vitamin, Suplemen & Herbal / Lainnya
 }
 
-export function scoreK9CategoryCriticality(criticalityLevel: number): number {
-  const safe = Number.isFinite(criticalityLevel) ? criticalityLevel : 1;
-  return Math.max(1, Math.min(5, Math.round(safe)));
+export function scoreK9CategoryCriticality(criticalityLevel: number | null | undefined): number {
+  return evaluateCriterionScore('K9', criticalityLevel).score;
 }
 
-export function scoreK10SalesValue(salesValueRp: number): number {
-  if (salesValueRp >= 500_000) return 5;
-  if (salesValueRp >= 200_000) return 4;
-  if (salesValueRp >= 100_000) return 3;
-  if (salesValueRp >= 25_000) return 2;
-  return 1;
+export function scoreK10SalesValue(salesValueRp: number | null | undefined): number {
+  return evaluateCriterionScore('K10', salesValueRp).score;
 }
 
 export function getPriorityLabel(preferenceValue: number): string {

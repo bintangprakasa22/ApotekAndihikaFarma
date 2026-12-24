@@ -16,15 +16,21 @@ import { useAuth } from '../context/AuthContext';
 import { formatDate, formatDateTime, formatNumber, formatRupiah } from '../lib/format';
 import { exportTopsisWithFormulas } from '../lib/topsisExcelExport';
 import {
+  CRITERIA_SCORE_RULES,
+  evaluateCriterionScore,
+  formatCriterionRawValue,
+  getCriterionRawValue,
   sortCriteriaByCode,
   TOPSIS_CRITERIA_CODES,
   TopsisAlternativeResult,
   TopsisCriterionCode,
 } from '../lib/topsis';
 import { AnimatedHeading } from '../components/AnimatedHeading';
+import { CriteriaScoreRulesModal } from '../components/CriteriaScoreRulesModal';
 import { MotionCard } from '../components/MotionCard';
 import { MotionModal } from '../components/MotionModal';
 import { TableRowsSkeleton, TopsisDetailSkeleton } from '../components/PageSkeleton';
+import { ScoreRuleTooltip } from '../components/ScoreRuleTooltip';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useSmoothScroll } from '../components/SmoothScrollProvider';
 
@@ -160,6 +166,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
   );
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [deleteRunTarget, setDeleteRunTarget] = useState<TopsisRunSummary | null>(null);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
   const loadCriteria = useCallback(async () => {
     const cached = getCached<CriterionRow[]>('/api/topsis/criteria');
@@ -588,17 +595,27 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                     : 'Mode Petugas/Apoteker: bobot kriteria hanya dapat diubah oleh Admin.'}
                 </p>
               </div>
-              {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                 <button
                   type="button"
-                  onClick={handleSaveWeights}
-                  disabled={savingWeights}
-                  className="px-3.5 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                  onClick={() => setRulesModalOpen(true)}
+                  className="px-3 py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingWeights ? 'Menyimpan...' : 'Simpan Bobot'}</span>
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Lihat Tabel Konversi Skor (K1–K10)</span>
                 </button>
-              )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleSaveWeights}
+                    disabled={savingWeights}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingWeights ? 'Menyimpan...' : 'Simpan Bobot'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -737,13 +754,24 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                   </select>
                 </div>
 
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Catatan analisis (opsional)..."
-                  className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg w-full sm:w-72"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRulesModalOpen(true)}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    title="Lihat Tabel Konversi Skor (K1–K10)"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Lihat Tabel Konversi Skor (K1–K10)</span>
+                  </button>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Catatan analisis (opsional)..."
+                    className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg w-full sm:w-64"
+                  />
+                </div>
               </div>
             </div>
 
@@ -858,10 +886,10 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                             </p>
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
-                            {c.rawSales}
+                            {formatNumber(c.rawSales, Number.isInteger(c.rawSales) ? 0 : 2)}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums font-semibold whitespace-nowrap align-middle">
-                            {c.rawStock}
+                            {formatNumber(c.rawStock, Number.isInteger(c.rawStock) ? 0 : 2)}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
                             {c.rawLeadTime} hr
@@ -874,52 +902,70 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                             {c.isEstimatedPrice ? ' *' : ''}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
-                            {c.rawStockRatio.toFixed(0)}%
+                            {formatCriterionRawValue('K6', c.rawStockRatio)}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
-                            {c.rawTxFrequency}x
+                            {formatNumber(c.rawTxFrequency, 0)}x
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
-                            {c.rawMarginPercent.toFixed(1)}%
+                            {formatCriterionRawValue('K8', c.rawMarginPercent)}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap align-middle">
-                            Lv.{c.rawCategoryCriticality}
+                            {formatCriterionRawValue('K9', c.rawCategoryCriticality)}
                           </td>
                           <td className="py-2 px-1.5 xl:px-1 text-right tabular-nums whitespace-nowrap tracking-tighter xl:text-[10px] 2xl:text-[10.5px] align-middle">
-                            {formatRupiah(c.rawSalesValue)}
+                            {formatCriterionRawValue('K10', c.rawSalesValue)}
                           </td>
                           <td className="py-1.5 px-2 xl:px-1.5 align-middle">
                             <div className="grid grid-cols-5 gap-x-1 gap-y-1 xl:gap-x-0.5 2xl:gap-x-1 font-mono tabular-nums mx-auto w-fit">
                               {TOPSIS_CRITERIA_CODES.map((code) => {
                                 const overrideKey = `override${code}` as OverrideScoreField;
-                                const scoreKey = `score${code}` as
-                                  | 'scoreK1'
-                                  | 'scoreK2'
-                                  | 'scoreK3'
-                                  | 'scoreK4'
-                                  | 'scoreK5'
-                                  | 'scoreK6'
-                                  | 'scoreK7'
-                                  | 'scoreK8'
-                                  | 'scoreK9'
-                                  | 'scoreK10';
-                                const val = c[overrideKey] ?? c[scoreKey];
+                                const rule = CRITERIA_SCORE_RULES[code];
+                                const rawVal = getCriterionRawValue(c, code);
+                                const evalRes = evaluateCriterionScore(
+                                  code,
+                                  rawVal,
+                                  c[overrideKey],
+                                );
                                 return (
                                   <div key={code} className="flex flex-col items-center gap-0.5">
                                     <span className="text-[8px] font-semibold text-slate-400 leading-none">
                                       {code}
                                     </span>
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      max="5"
-                                      value={val}
-                                      onChange={(e) =>
-                                        updateOverrideScore(c.medicineId, overrideKey, e.target.value)
+                                    <ScoreRuleTooltip
+                                      title={`${code} — ${rule.name}`}
+                                      badgeText={
+                                        rule.originalType === 'cost'
+                                          ? 'COST → BENEFIT'
+                                          : 'BENEFIT'
                                       }
-                                      className="w-7 2xl:w-[30px] h-5 py-0 px-0.5 text-center border border-slate-200 rounded bg-white text-[10px] font-bold leading-none focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                      title={`Skor ${code} (1-5)`}
-                                    />
+                                      content={evalRes.explanation}
+                                      subtext={
+                                        evalRes.isOverridden
+                                          ? 'Kosongkan angka untuk kembali ke skor otomatis.'
+                                          : rule.directionNote
+                                      }
+                                    >
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        max="5"
+                                        value={evalRes.score}
+                                        onChange={(e) =>
+                                          updateOverrideScore(
+                                            c.medicineId,
+                                            overrideKey,
+                                            e.target.value,
+                                          )
+                                        }
+                                        aria-label={`Skor ${code} untuk ${c.medicineName}`}
+                                        className={`w-7 2xl:w-[30px] h-5 py-0 px-0.5 text-center border rounded text-[10px] font-bold leading-none focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                          evalRes.isOverridden
+                                            ? 'border-amber-400 bg-amber-50/70 text-amber-900'
+                                            : 'border-slate-200 bg-white text-slate-900'
+                                        }`}
+                                      />
+                                    </ScoreRuleTooltip>
                                   </div>
                                 );
                               })}
@@ -1055,12 +1101,25 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
 
               {/* Tahap 1: Matriks Keputusan (X) */}
               <MotionCard index={2} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-100">
-                  <AnimatedHeading
-                    as="h3"
-                    text="Tahap 1: Matriks Keputusan (X) — Data Aktual & Konversi Skor 1–5"
-                    className="text-sm font-bold text-slate-900"
-                  />
+                <div className="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <AnimatedHeading
+                      as="h3"
+                      text="Tahap 1: Matriks Keputusan (X) — Data Aktual & Konversi Skor 1–5"
+                      className="text-sm font-bold text-slate-900"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Klik atau arahkan kursor ke angka skor berwarna biru untuk melihat asal rentang konversinya.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRulesModalOpen(true)}
+                    className="no-print px-3 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shrink-0"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Lihat Tabel Konversi Skor (K1–K10)</span>
+                  </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -1085,36 +1144,56 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                           <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
                             {r.medicineName}
                           </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {r.rawSales} (<strong className="text-sky-700">{r.scoreK1}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {r.rawStock} (<strong className="text-sky-700">{r.scoreK2}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {r.rawLeadTime} hr (<strong className="text-sky-700">{r.scoreK3}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {r.rawExpiryMonths} bln (<strong className="text-sky-700">{r.scoreK4}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {formatRupiah(r.rawPurchasePrice)} (<strong className="text-sky-700">{r.scoreK5}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {Number(r.rawStockRatio ?? 0).toFixed(0)}% (<strong className="text-sky-700">{r.scoreK6 ?? 1}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {r.rawTxFrequency ?? 0}x (<strong className="text-sky-700">{r.scoreK7 ?? 1}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {Number(r.rawMarginPercent ?? 0).toFixed(1)}% (<strong className="text-sky-700">{r.scoreK8 ?? 1}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            Lv.{r.rawCategoryCriticality ?? 1} (<strong className="text-sky-700">{r.scoreK9 ?? 1}</strong>)
-                          </td>
-                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                            {formatRupiah(r.rawSalesValue ?? 0)} (<strong className="text-sky-700">{r.scoreK10 ?? 1}</strong>)
-                          </td>
+                          {TOPSIS_CRITERIA_CODES.map((code) => {
+                            const scoreKey = `score${code}` as keyof TopsisAlternativeResult;
+                            const storedScore = Number(r[scoreKey] ?? 1);
+                            const rule = CRITERIA_SCORE_RULES[code];
+                            const rawVal = getCriterionRawValue(r, code);
+                            const evalRes = evaluateCriterionScore(code, rawVal, storedScore);
+                            const compactRaw =
+                              code === 'K1'
+                                ? formatNumber(rawVal, Number.isInteger(rawVal) ? 0 : 2)
+                                : code === 'K2'
+                                  ? formatNumber(rawVal, Number.isInteger(rawVal) ? 0 : 2)
+                                  : code === 'K3'
+                                    ? `${formatNumber(rawVal, Number.isInteger(rawVal) ? 0 : 1)} hr`
+                                    : code === 'K4'
+                                      ? `${formatNumber(rawVal, Number.isInteger(rawVal) ? 0 : 1)} bln`
+                                      : code === 'K7'
+                                        ? `${formatNumber(rawVal, 0)}x`
+                                        : formatCriterionRawValue(code, rawVal);
+
+                            return (
+                              <td key={code} className="py-2.5 px-2 text-right whitespace-nowrap">
+                                {compactRaw} (
+                                <ScoreRuleTooltip
+                                  title={`${code} — ${rule.name}`}
+                                  badgeText={
+                                    rule.originalType === 'cost' ? 'COST → BENEFIT' : 'BENEFIT'
+                                  }
+                                  content={
+                                    evalRes.isOverridden
+                                      ? `${rule.shortLabel}: ${evalRes.formattedValue} → aturan aktif ${evalRes.tierLabel} (Skor ${evalRes.autoScore}) · skor tersimpan = ${storedScore}`
+                                      : evalRes.explanation
+                                  }
+                                  subtext={rule.directionNote}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`font-bold underline decoration-dotted underline-offset-2 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 rounded px-0.5 ${
+                                      evalRes.isOverridden
+                                        ? 'text-amber-700 decoration-amber-500'
+                                        : 'text-sky-700 decoration-sky-400'
+                                    }`}
+                                    aria-label={`Penjelasan skor ${code} untuk ${r.medicineName}`}
+                                  >
+                                    {storedScore}
+                                  </button>
+                                </ScoreRuleTooltip>
+                                )
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -1345,6 +1424,11 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
           </div>
         )}
       </MotionModal>
+      <CriteriaScoreRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        criteria={criteria}
+      />
     </div>
   );
 }
