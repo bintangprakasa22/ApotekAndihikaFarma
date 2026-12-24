@@ -137,13 +137,12 @@ export function CriteriaScoreRulesModal({
         {/* Rules Matrix Table */}
         <div className="border border-slate-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] text-left border-collapse text-[11px]">
+            <table className="w-full min-w-[830px] text-left border-collapse text-[11px]">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wide">
                   <th className="py-2.5 px-3 w-[56px]">Kode</th>
                   <th className="py-2.5 px-3 w-[210px]">Kriteria &amp; Satuan</th>
                   <th className="py-2.5 px-2.5 w-[90px] text-center">Tipe TOPSIS</th>
-                  <th className="py-2.5 px-2.5 w-[88px] text-center">Solusi A+</th>
                   <th className="py-2.5 px-2 w-[56px] text-right">W</th>
                   <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 1</th>
                   <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 2</th>
@@ -184,9 +183,6 @@ export function CriteriaScoreRulesModal({
                         >
                           {isCost ? 'COST' : 'BENEFIT'}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-2.5 text-center font-mono text-[10px] font-bold">
-                        <span className="text-emerald-700">MAX (y)</span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                         <span className="font-bold text-slate-900">{activeWeight}</span>
