@@ -78,13 +78,15 @@ export function CriteriaScoreRulesModal({
         <div className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-sky-950">
           <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
           <div className="space-y-1 leading-relaxed">
-            <p className="font-bold">Aturan Perhitungan TOPSIS Cost &amp; Benefit (Murni)</p>
+            <p className="font-bold">Cara Kerja Skor Cost &amp; Benefit di Matriks TOPSIS</p>
             <p className="text-[11.5px] text-sky-900">
-              Setiap kriteria diproses sesuai sifat aslinya di matriks TOPSIS tanpa pembalikan skor.{' '}
-              <strong>6 kriteria BENEFIT</strong> (K1, K3, K7, K8, K9, K10) memakai{' '}
-              <strong>A+ = MAX</strong> dan <strong>A− = MIN</strong> (skor 5 paling ideal),
-              sedangkan <strong>4 kriteria COST</strong> (K2, K4, K5, K6) memakai{' '}
-              <strong>A+ = MIN</strong> dan <strong>A− = MAX</strong> (skor 1 paling ideal).
+              Pada <strong>6 kriteria BENEFIT</strong> (K1, K3, K7, K8, K9, K10), nilai makin{' '}
+              <strong>besar</strong> mendapat skor makin <strong>besar (5)</strong>. Pada{' '}
+              <strong>4 kriteria COST</strong> (K2, K4, K5, K6), nilai makin{' '}
+              <strong>kecil</strong> mendapat skor makin <strong>besar (5)</strong>. Karena skor{' '}
+              <strong>5</strong> sudah selalu paling prioritas, solusi ideal di matriks memakai{' '}
+              <strong>A+ = MAX</strong> dan <strong>A− = MIN</strong> agar peringkat tidak
+              terbalik.
             </p>
           </div>
         </div>
@@ -184,9 +186,7 @@ export function CriteriaScoreRulesModal({
                         </span>
                       </td>
                       <td className="py-2.5 px-2.5 text-center font-mono text-[10px] font-bold">
-                        <span className={isCost ? 'text-amber-700' : 'text-emerald-700'}>
-                          {isCost ? 'MIN (y)' : 'MAX (y)'}
-                        </span>
+                        <span className="text-emerald-700">MAX (y)</span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                         <span className="font-bold text-slate-900">{activeWeight}</span>
@@ -197,7 +197,7 @@ export function CriteriaScoreRulesModal({
                         )}
                       </td>
                       {r.tiers.map((tier) => {
-                        const isIdealTier = isCost ? tier.score === 1 : tier.score === 5;
+                        const isIdealTier = tier.score === 5;
                         return (
                           <td
                             key={tier.score}

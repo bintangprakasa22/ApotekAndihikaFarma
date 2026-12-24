@@ -1105,8 +1105,8 @@ app.get('/api/topsis/criteria', requireAuth, async (_req: AuthRequest, res) => {
         ...row,
         name: rule.name,
         type: rule.type,
-        originalType: rule.type,
-        calculationType: rule.type,
+        originalType: rule.originalType,
+        calculationType: rule.calculationType,
         description: rule.description,
       };
     });
@@ -1164,8 +1164,8 @@ app.put('/api/topsis/criteria', requireAuth, requireRole('admin'), async (req: A
         ...row,
         name: rule.name,
         type: rule.type,
-        originalType: rule.type,
-        calculationType: rule.type,
+        originalType: rule.originalType,
+        calculationType: rule.calculationType,
         description: rule.description,
       };
     });
@@ -1359,8 +1359,8 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
         code: def.code,
         name: rule.name,
         type: rule.type,
-        originalType: rule.type,
-        calculationType: rule.type,
+        originalType: rule.originalType,
+        calculationType: rule.calculationType,
         weight: dbWeightMap.get(def.code) ?? def.weight,
         description: rule.description,
       };

@@ -190,9 +190,10 @@ export const K9_CATEGORY_CRITICALITY_LEGEND: ReadonlyArray<{
 
 /**
  * Konfigurasi terpusat aturan konversi nilai aktual -> skor 1–5 untuk seluruh kriteria K1–K10.
- * Kriteria Benefit (K1, K3, K7, K8, K9, K10) diproses sebagai BENEFIT (A+ = MAX, A- = MIN).
- * Kriteria Cost (K2, K4, K5, K6) diproses sebagai COST murni (A+ = MIN, A- = MAX) tanpa pembalikan skor.
- * Batas kontinu non-overlap digunakan agar nilai desimal maupun null/0 selalu tepat masuk ke 1 rentang.
+ * - Kriteria BENEFIT (K1, K3, K7, K8, K9, K10): nilai makin besar -> skor makin besar (1 -> 5).
+ * - Kriteria COST (K2, K4, K5, K6): nilai makin kecil -> skor makin besar (1 -> 5).
+ * Karena skor 5 selalu mewakili kondisi paling prioritas pada semua kriteria,
+ * matriks TOPSIS memakai calculationType = 'benefit' (A+ = MAX, A- = MIN) agar arah prioritas tidak terbalik.
  */
 export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRuleConfig> = {
   K1: {
@@ -204,8 +205,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     calculationType: 'benefit',
     defaultWeight: 5,
     unit: 'unit',
-    description: 'Benefit: volume penjualan/stok keluar obat pada periode analisis (makin tinggi makin baik).',
-    directionNote: 'Benefit: makin banyak terjual → skor makin tinggi (A+ = MAX).',
+    description: 'Benefit: makin tinggi penjualan/stok keluar, makin besar skornya (1–5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 unit → Skor 1.',
     tiers: [
       { score: 1, label: '0–50', min: 0, max: 50, minInclusive: true, maxInclusive: true },
@@ -221,18 +222,18 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     shortLabel: 'Stok',
     type: 'cost',
     originalType: 'cost',
-    calculationType: 'cost',
+    calculationType: 'benefit',
     defaultWeight: 5,
     unit: 'unit',
-    description: 'Cost murni: makin sedikit sisa stok fisik makin kecil skornya (diprioritaskan melalui A+ = MIN).',
-    directionNote: 'Cost murni: makin kecil/habis stok → skor makin rendah (A+ = MIN).',
-    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 unit → Skor 1 (ideal A+).',
+    description: 'Cost: makin kecil/habis sisa stok fisik, makin besar skornya (0 = Skor 5).',
+    directionNote: 'Cost: makin kecil nilai → skor makin besar (5). A+ = MAX.',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 unit → Skor 5 (paling prioritas).',
     tiers: [
-      { score: 1, label: '0', max: 0, maxInclusive: true, note: 'Stok habis (ideal)' },
-      { score: 2, label: '1–10', min: 0, max: 10, minInclusive: false, maxInclusive: true },
+      { score: 1, label: '>50', min: 50, minInclusive: false },
+      { score: 2, label: '26–50', min: 25, max: 50, minInclusive: false, maxInclusive: true },
       { score: 3, label: '11–25', min: 10, max: 25, minInclusive: false, maxInclusive: true },
-      { score: 4, label: '26–50', min: 25, max: 50, minInclusive: false, maxInclusive: true },
-      { score: 5, label: '>50', min: 50, minInclusive: false },
+      { score: 4, label: '1–10', min: 0, max: 10, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '0', max: 0, maxInclusive: true, note: 'Stok habis (ideal)' },
     ],
   },
   K3: {
@@ -244,8 +245,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     calculationType: 'benefit',
     defaultWeight: 3,
     unit: 'hari',
-    description: 'Benefit: lama waktu tunggu pengiriman supplier (makin lama makin perlu dipesan lebih awal).',
-    directionNote: 'Benefit: makin lama waktu kirim → skor makin tinggi (A+ = MAX).',
+    description: 'Benefit: makin lama waktu tunggu pengiriman supplier, makin besar skornya (1–5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 hari → Skor 1.',
     tiers: [
       { score: 1, label: '0–1', min: 0, max: 1, minInclusive: true, maxInclusive: true },
@@ -261,18 +262,18 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     shortLabel: 'ED',
     type: 'cost',
     originalType: 'cost',
-    calculationType: 'cost',
+    calculationType: 'benefit',
     defaultWeight: 4,
     unit: 'bulan',
-    description: 'Cost murni: makin pendek sisa masa kedaluwarsa batch terdekat makin kecil skornya (diprioritaskan melalui A+ = MIN).',
-    directionNote: 'Cost murni: sisa ED makin pendek (≤3 bln) → skor makin rendah (A+ = MIN).',
-    nullHandlingNote: 'Data tanggal ED kosong diestimasi 12 bln (Skor 3); nilai eksplisit 0 bln → Skor 1.',
+    description: 'Cost: makin pendek sisa masa kedaluwarsa batch terdekat, makin besar skornya (≤3 bln = Skor 5).',
+    directionNote: 'Cost: makin kecil nilai → skor makin besar (5). A+ = MAX.',
+    nullHandlingNote: 'Data tanggal ED kosong diestimasi 12 bln (Skor 3); nilai eksplisit 0 bln → Skor 5.',
     tiers: [
-      { score: 1, label: '≤3', max: 3, maxInclusive: true, note: 'Mendekati ED (ideal)' },
-      { score: 2, label: '4–6', min: 3, max: 6, minInclusive: false, maxInclusive: true },
+      { score: 1, label: '>24', min: 24, minInclusive: false },
+      { score: 2, label: '13–24', min: 12, max: 24, minInclusive: false, maxInclusive: true },
       { score: 3, label: '7–12', min: 6, max: 12, minInclusive: false, maxInclusive: true },
-      { score: 4, label: '13–24', min: 12, max: 24, minInclusive: false, maxInclusive: true },
-      { score: 5, label: '>24', min: 24, minInclusive: false },
+      { score: 4, label: '4–6', min: 3, max: 6, minInclusive: false, maxInclusive: true },
+      { score: 5, label: '≤3', max: 3, maxInclusive: true, note: 'Mendekati ED (ideal)' },
     ],
   },
   K5: {
@@ -281,19 +282,19 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     shortLabel: 'Harga Beli',
     type: 'cost',
     originalType: 'cost',
-    calculationType: 'cost',
+    calculationType: 'benefit',
     defaultWeight: 2,
     unit: 'Rp',
-    description: 'Cost murni: harga beli satuan lebih ekonomis bernilai skor lebih kecil (diprioritaskan melalui A+ = MIN).',
-    directionNote: 'Cost murni: harga beli makin ekonomis (≤Rp5.000) → skor makin rendah (A+ = MIN).',
-    nullHandlingNote: 'Nilai null/0 pada database diestimasi 78% harga jual; angka 0 murni → Skor 1.',
+    description: 'Cost: makin kecil/ekonomis harga beli satuan, makin besar skornya (≤Rp5.000 = Skor 5).',
+    directionNote: 'Cost: makin kecil nilai → skor makin besar (5). A+ = MAX.',
+    nullHandlingNote: 'Nilai null/0 pada database diestimasi 78% harga jual; angka 0 murni → Skor 5.',
     tiers: [
-      { score: 1, label: '≤5.000', max: 5_000, maxInclusive: true, note: 'Paling ekonomis (ideal)' },
+      { score: 1, label: '>100.000', min: 100_000, minInclusive: false },
       {
         score: 2,
-        label: '5.001–20.000',
-        min: 5_000,
-        max: 20_000,
+        label: '50.001–100.000',
+        min: 50_000,
+        max: 100_000,
         minInclusive: false,
         maxInclusive: true,
       },
@@ -307,13 +308,13 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
       },
       {
         score: 4,
-        label: '50.001–100.000',
-        min: 50_000,
-        max: 100_000,
+        label: '5.001–20.000',
+        min: 5_000,
+        max: 20_000,
         minInclusive: false,
         maxInclusive: true,
       },
-      { score: 5, label: '>100.000', min: 100_000, minInclusive: false },
+      { score: 5, label: '≤5.000', max: 5_000, maxInclusive: true, note: 'Paling ekonomis (ideal)' },
     ],
   },
   K6: {
@@ -322,18 +323,18 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     shortLabel: 'Rasio Stok',
     type: 'cost',
     originalType: 'cost',
-    calculationType: 'cost',
+    calculationType: 'benefit',
     defaultWeight: 4,
     unit: '%',
-    description: 'Cost murni: persentase stok terhadap batas minimum (makin defisit makin kecil skornya, diprioritaskan melalui A+ = MIN).',
-    directionNote: 'Cost murni: makin defisit (<25%, termasuk 0%) → skor makin rendah (A+ = MIN).',
-    nullHandlingNote: 'Nilai null/kosong atau ≤0% dianggap 0% (defisit penuh) → Skor 1.',
+    description: 'Cost: makin kecil/defisit rasio stok terhadap batas minimum, makin besar skornya (<25% = Skor 5).',
+    directionNote: 'Cost: makin kecil nilai → skor makin besar (5). A+ = MAX.',
+    nullHandlingNote: 'Nilai null/kosong atau ≤0% dianggap 0% → Skor 5 (paling prioritas).',
     tiers: [
-      { score: 1, label: '<25%', max: 25, maxInclusive: false, note: 'Termasuk 0% (ideal)' },
-      { score: 2, label: '25–49.9%', min: 25, max: 50, minInclusive: true, maxInclusive: false },
+      { score: 1, label: '≥100%', min: 100, minInclusive: true },
+      { score: 2, label: '75–99.9%', min: 75, max: 100, minInclusive: true, maxInclusive: false },
       { score: 3, label: '50–74.9%', min: 50, max: 75, minInclusive: true, maxInclusive: false },
-      { score: 4, label: '75–99.9%', min: 75, max: 100, minInclusive: true, maxInclusive: false },
-      { score: 5, label: '≥100%', min: 100, minInclusive: true },
+      { score: 4, label: '25–49.9%', min: 25, max: 50, minInclusive: true, maxInclusive: false },
+      { score: 5, label: '<25%', max: 25, maxInclusive: false, note: 'Termasuk 0% (ideal)' },
     ],
   },
   K7: {
@@ -346,8 +347,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     defaultWeight: 3,
     unit: 'kali',
     description:
-      'Benefit: jumlah kejadian transaksi keluar pada periode analisis untuk mengukur konsistensi perputaran obat.',
-    directionNote: 'Benefit: makin sering transaksi keluar → skor makin tinggi (A+ = MAX).',
+      'Benefit: makin sering transaksi keluar pada periode analisis, makin besar skornya (1–5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap 0 kali → Skor 1.',
     tiers: [
       { score: 1, label: '0–1', min: 0, max: 1, minInclusive: true, maxInclusive: true },
@@ -367,8 +368,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     defaultWeight: 3,
     unit: '%',
     description:
-      'Benefit: persentase margin harga jual terhadap harga beli untuk memprioritaskan obat bernilai tambah tinggi.',
-    directionNote: 'Benefit: makin besar persentase margin → skor makin tinggi (A+ = MAX).',
+      'Benefit: makin besar persentase margin harga jual terhadap harga beli, makin besar skornya (1–5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/kosong → 0% (<5%) → Skor 1. Margin negatif tetap diproses → Skor 1.',
     allowNegative: true,
     tiers: [
@@ -389,8 +390,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     defaultWeight: 4,
     unit: 'level',
     description:
-      'Benefit: tingkat urgensi klinis kategori obat (antibiotik & obat kronis mendapat skor tertinggi).',
-    directionNote: 'Benefit: makin kritis kategori klinis → skor makin tinggi (A+ = MAX).',
+      'Benefit: makin tinggi urgensi klinis kategori obat, makin besar skornya (Lv.5 = Skor 5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/0 atau tidak dikenal dibulatkan ke Lv.1 → Skor 1.',
     tiers: [
       { score: 1, label: 'Lv.1', min: 1, max: 1, minInclusive: true, maxInclusive: true },
@@ -410,8 +411,8 @@ export const CRITERIA_SCORE_RULES: Record<TopsisCriterionCode, CriterionScoreRul
     defaultWeight: 2,
     unit: 'Rp',
     description:
-      'Benefit: total nilai omzet stok keluar pada periode analisis (Rp) untuk mencegah kehilangan pendapatan akibat stockout.',
-    directionNote: 'Benefit: makin tinggi omzet penjualan → skor makin tinggi (A+ = MAX).',
+      'Benefit: makin tinggi omzet penjualan stok keluar, makin besar skornya (1–5).',
+    directionNote: 'Benefit: makin besar nilai → skor makin besar (5). A+ = MAX.',
     nullHandlingNote: 'Nilai null/kosong atau ≤0 dianggap Rp 0 (<250.000) → Skor 1.',
     tiers: [
       { score: 1, label: '<250.000', max: 250_000, maxInclusive: false },
@@ -451,8 +452,8 @@ export const DEFAULT_TOPSIS_CRITERIA: TopsisCriterionConfig[] = TOPSIS_CRITERIA_
       code: r.code,
       name: r.name,
       type: r.type,
-      originalType: r.type,
-      calculationType: r.type,
+      originalType: r.originalType,
+      calculationType: r.calculationType,
       weight: r.defaultWeight,
       description: r.description,
     };
@@ -790,9 +791,11 @@ export function calculateTopsis(
     };
   });
 
-  // Tahap 4 & 5: Solusi Ideal Positif (A+) dan Negatif (A-) sesuai sifat murni masing-masing kriteria
-  // Benefit (K1, K3, K7, K8, K9, K10): A+ = MAX(y), A- = MIN(y)
-  // Cost    (K2, K4, K5, K6):          A+ = MIN(y), A- = MAX(y)
+  // Tahap 4 & 5: Solusi Ideal Positif (A+) dan Negatif (A-)
+  // Semua kriteria sudah memiliki arah skor seragam (5 = paling prioritas):
+  // - Benefit: nilai terbesar -> skor 5
+  // - Cost:    nilai terkecil -> skor 5
+  // Sehingga di matriks TOPSIS dipakai calculationType ('benefit' -> A+ = MAX, A- = MIN) agar tidak terbalik.
   const weightedKey = (code: TopsisCriterionCode) =>
     `weighted${code}` as
       | 'weightedK1'
@@ -814,8 +817,7 @@ export function calculateTopsis(
     const vals = weightedRows.map((r) => r[wk]);
     const maxVal = Math.max(...vals);
     const minVal = Math.min(...vals);
-    const activeType = crit.type ?? crit.calculationType ?? crit.originalType;
-    if (activeType === 'cost') {
+    if (crit.calculationType === 'cost') {
       idealPositive[crit.code] = round6(minVal);
       idealNegative[crit.code] = round6(maxVal);
     } else {
@@ -847,10 +849,10 @@ export function calculateTopsis(
   });
 
   // Tahap 8: Ranking Prioritas Pengadaan (tertinggi ke terendah)
-  // Tie-breaker: K2 (Cost murni) lebih kecil lebih prioritas, lalu K1 (Benefit) lebih besar lebih prioritas.
+  // Tie-breaker: skor K2 lebih besar (= stok lebih sedikit/habis) lebih prioritas, lalu K1.
   evaluated.sort((a, b) => {
     if (b.preferenceValue !== a.preferenceValue) return b.preferenceValue - a.preferenceValue;
-    if (a.scoreK2 !== b.scoreK2) return a.scoreK2 - b.scoreK2;
+    if (b.scoreK2 !== a.scoreK2) return b.scoreK2 - a.scoreK2;
     return b.scoreK1 - a.scoreK1;
   });
 

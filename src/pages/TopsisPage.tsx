@@ -545,7 +545,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
           title: `${baseTitle} (Hitung Ulang)`,
           periodStart: activeDetail.run.periodStart,
           periodEnd: activeDetail.run.periodEnd,
-          notes: `Hitung ulang dari Run #${activeDetail.run.id} dengan aturan TOPSIS Cost/Benefit murni (snapshot lama tetap tersimpan).`,
+          notes: `Hitung ulang dari Run #${activeDetail.run.id} (Cost: nilai terkecil = skor 5; Benefit: nilai terbesar = skor 5; A+ = MAX, snapshot lama tetap tersimpan).`,
           candidates: recalcCandidates,
         }),
       });
@@ -598,16 +598,16 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
       <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3 text-xs text-sky-950">
         <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-bold">Aturan TOPSIS 10 Kriteria: Cost &amp; Benefit Murni</p>
+          <p className="font-bold">Cara Kerja Skor Cost &amp; Benefit di Matriks TOPSIS</p>
           <p className="leading-relaxed text-sky-900">
-            Dari 10 kriteria (<strong>K1–K10</strong>), <strong>6 kriteria Benefit</strong>{' '}
-            (K1, K3, K7, K8, K9, K10) diproses dengan <strong>A+ = MAX</strong> &amp;{' '}
-            <strong>A− = MIN</strong> (skor 5 paling ideal), sedangkan{' '}
-            <strong>4 kriteria Cost murni</strong>: <strong>K2 (Sisa Stok Fisik)</strong>,{' '}
-            <strong>K4 (Masa Kedaluwarsa)</strong>, <strong>K5 (Harga Beli)</strong>, dan{' '}
-            <strong>K6 (Rasio Stok vs Minimum)</strong> diproses langsung sebagai{' '}
-            <strong>COST</strong> dengan <strong>A+ = MIN</strong> &amp; <strong>A− = MAX</strong>{' '}
-            (skor 1 paling ideal) tanpa pembalikan skor.
+            Pada <strong>6 kriteria Benefit</strong> (K1, K3, K7, K8, K9, K10), nilai makin{' '}
+            <strong>besar</strong> mendapat skor makin <strong>besar (5)</strong>. Pada{' '}
+            <strong>4 kriteria Cost</strong> (<strong>K2 Sisa Stok</strong>,{' '}
+            <strong>K4 ED</strong>, <strong>K5 Harga Beli</strong>,{' '}
+            <strong>K6 Rasio Stok</strong>), nilai makin <strong>kecil</strong> mendapat skor
+            makin <strong>besar (5)</strong>. Karena skor <strong>5</strong> selalu menjadi kondisi
+            paling prioritas, solusi ideal matriks memakai <strong>A+ = MAX</strong> &amp;{' '}
+            <strong>A− = MIN</strong> agar peringkat tidak terbalik.
           </p>
         </div>
       </div>
@@ -698,12 +698,8 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                           >
                             {isCost ? 'Cost' : 'Benefit'}
                           </td>
-                          <td
-                            className={`py-2.5 px-4 uppercase font-semibold ${
-                              isCost ? 'text-amber-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {isCost ? 'Cost (A+ = MIN)' : 'Benefit (A+ = MAX)'}
+                          <td className="py-2.5 px-4 font-semibold text-emerald-700">
+                            {isCost ? 'Skor 5 = Terkecil (A+ = MAX)' : 'Skor 5 = Terbesar (A+ = MAX)'}
                           </td>
                         <td className="py-2.5 px-4 text-right tabular-nums">
                           {isAdmin ? (

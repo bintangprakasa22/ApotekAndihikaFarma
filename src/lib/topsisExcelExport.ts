@@ -242,7 +242,7 @@ export function buildTopsisWorkbook(
     setText(r, 0, c.code);
     setText(r, 1, c.name);
     setText(r, 2, c.originalType === 'cost' ? 'Cost' : 'Benefit');
-    setText(r, 3, c.calculationType === 'cost' ? 'Cost' : 'Benefit');
+    setText(r, 3, c.calculationType === 'cost' ? 'Cost' : 'Benefit (A+ = MAX)');
     setNum(r, 4, c.weight, '0');
     setText(r, 5, c.description);
     addMerge(r, 5, r, kColEnd);
@@ -256,7 +256,7 @@ export function buildTopsisWorkbook(
   setText(
     critTotalRow,
     5,
-    'Catatan: Benefit (K1, K3, K7, K8, K9, K10) → A+ = MAX, A- = MIN. Cost murni (K2, K4, K5, K6) → A+ = MIN, A- = MAX.',
+    'Catatan: Pada Cost (K2, K4, K5, K6) nilai makin kecil = skor makin besar (5). Pada Benefit (K1, K3, K7, K8, K9, K10) nilai makin besar = skor makin besar (5). Karena skor 5 selalu paling prioritas, A+ = MAX dan A- = MIN.',
   );
   addMerge(critTotalRow, 5, critTotalRow, kColEnd);
 
@@ -407,7 +407,7 @@ export function buildTopsisWorkbook(
 
   const aPosRow = aHeaderRow + 1;
   setText(aPosRow, 0, 'A+');
-  setText(aPosRow, 1, 'Solusi Ideal Positif (MAX Benefit / MIN Cost)');
+  setText(aPosRow, 1, 'Solusi Ideal Positif (MAX)');
   addMerge(aPosRow, 1, aPosRow, 2);
   orderedCriteria.forEach((crit, j) => {
     const col = colLetter(kColStart + j);
@@ -423,7 +423,7 @@ export function buildTopsisWorkbook(
 
   const aNegRow = aPosRow + 1;
   setText(aNegRow, 0, 'A-');
-  setText(aNegRow, 1, 'Solusi Ideal Negatif (MIN Benefit / MAX Cost)');
+  setText(aNegRow, 1, 'Solusi Ideal Negatif (MIN)');
   addMerge(aNegRow, 1, aNegRow, 2);
   orderedCriteria.forEach((crit, j) => {
     const col = colLetter(kColStart + j);
