@@ -645,16 +645,16 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                     : 'Mode Petugas/Apoteker: bobot kriteria hanya dapat diubah oleh Admin.'}
                 </p>
               </div>
-              {isAdmin && (
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setRulesModalOpen(true)}
-                    className="px-3 py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                    <span>Lihat Tabel Konversi Skor (K1–K10)</span>
-                  </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(true)}
+                  className="px-3 py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Lihat Tabel Konversi Skor (K1–K10)</span>
+                </button>
+                {isAdmin && (
                   <button
                     type="button"
                     onClick={handleSaveWeights}
@@ -664,8 +664,8 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                     <Save className="w-3.5 h-3.5" />
                     <span>{savingWeights ? 'Menyimpan...' : 'Simpan Bobot'}</span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -809,17 +809,15 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setRulesModalOpen(true)}
-                      className="px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                      title="Lihat Tabel Konversi Skor (K1–K10)"
-                    >
-                      <Info className="w-3.5 h-3.5" />
-                      <span>Lihat Tabel Konversi Skor (K1–K10)</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRulesModalOpen(true)}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    title="Lihat Tabel Konversi Skor (K1–K10)"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Lihat Tabel Konversi Skor (K1–K10)</span>
+                  </button>
                   <input
                     type="text"
                     value={notes}
@@ -1009,22 +1007,18 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                                     <span className="text-[8px] font-semibold text-slate-400 leading-none">
                                       {code}
                                     </span>
-                                    {isAdmin ? (
-                                      <ScoreRuleTooltip
-                                        title={`${code} — ${rule.name}`}
-                                        badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
-                                        content={evalRes.explanation}
-                                        subtext={
-                                          evalRes.isOverridden
-                                            ? 'Kosongkan angka untuk kembali ke skor otomatis.'
-                                            : rule.directionNote
-                                        }
-                                      >
-                                        {inputEl}
-                                      </ScoreRuleTooltip>
-                                    ) : (
-                                      inputEl
-                                    )}
+                                    <ScoreRuleTooltip
+                                      title={`${code} — ${rule.name}`}
+                                      badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
+                                      content={evalRes.explanation}
+                                      subtext={
+                                        evalRes.isOverridden
+                                          ? 'Kosongkan angka untuk kembali ke skor otomatis.'
+                                          : rule.directionNote
+                                      }
+                                    >
+                                      {inputEl}
+                                    </ScoreRuleTooltip>
                                   </div>
                                 );
                               })}
@@ -1177,22 +1171,18 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                       text="Tahap 1: Matriks Keputusan (X) — Data Aktual & Konversi Skor 1–5"
                       className="text-sm font-bold text-slate-900"
                     />
-                    {isAdmin && (
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Klik atau arahkan kursor ke angka skor berwarna biru untuk melihat asal rentang konversinya.
-                      </p>
-                    )}
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Klik atau arahkan kursor ke angka skor berwarna biru untuk melihat asal rentang konversinya.
+                    </p>
                   </div>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setRulesModalOpen(true)}
-                      className="no-print px-3 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shrink-0"
-                    >
-                      <Info className="w-3.5 h-3.5" />
-                      <span>Lihat Tabel Konversi Skor (K1–K10)</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRulesModalOpen(true)}
+                    className="no-print px-3 py-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shrink-0"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Lihat Tabel Konversi Skor (K1–K10)</span>
+                  </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -1239,32 +1229,28 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                             return (
                               <td key={code} className="py-2.5 px-2 text-right whitespace-nowrap">
                                 {compactRaw} (
-                                {isAdmin ? (
-                                  <ScoreRuleTooltip
-                                    title={`${code} — ${rule.name}`}
-                                    badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
-                                    content={
+                                <ScoreRuleTooltip
+                                  title={`${code} — ${rule.name}`}
+                                  badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
+                                  content={
+                                    evalRes.isOverridden
+                                      ? `${rule.shortLabel}: ${evalRes.formattedValue} → aturan aktif ${evalRes.tierLabel} (Skor ${evalRes.autoScore}) · skor tersimpan = ${storedScore}`
+                                      : evalRes.explanation
+                                  }
+                                  subtext={rule.directionNote}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`font-bold underline decoration-dotted underline-offset-2 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 rounded px-0.5 ${
                                       evalRes.isOverridden
-                                        ? `${rule.shortLabel}: ${evalRes.formattedValue} → aturan aktif ${evalRes.tierLabel} (Skor ${evalRes.autoScore}) · skor tersimpan = ${storedScore}`
-                                        : evalRes.explanation
-                                    }
-                                    subtext={rule.directionNote}
+                                        ? 'text-amber-700 decoration-amber-500'
+                                        : 'text-sky-700 decoration-sky-400'
+                                    }`}
+                                    aria-label={`Penjelasan skor ${code} untuk ${r.medicineName}`}
                                   >
-                                    <button
-                                      type="button"
-                                      className={`font-bold underline decoration-dotted underline-offset-2 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 rounded px-0.5 ${
-                                        evalRes.isOverridden
-                                          ? 'text-amber-700 decoration-amber-500'
-                                          : 'text-sky-700 decoration-sky-400'
-                                      }`}
-                                      aria-label={`Penjelasan skor ${code} untuk ${r.medicineName}`}
-                                    >
-                                      {storedScore}
-                                    </button>
-                                  </ScoreRuleTooltip>
-                                ) : (
-                                  <strong className="text-sky-700">{storedScore}</strong>
-                                )}
+                                    {storedScore}
+                                  </button>
+                                </ScoreRuleTooltip>
                                 )
                               </td>
                             );
@@ -1499,13 +1485,11 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
           </div>
         )}
       </MotionModal>
-      {isAdmin && (
-        <CriteriaScoreRulesModal
-          open={rulesModalOpen}
-          onClose={() => setRulesModalOpen(false)}
-          criteria={criteria}
-        />
-      )}
+      <CriteriaScoreRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        criteria={criteria}
+      />
     </div>
   );
 }
