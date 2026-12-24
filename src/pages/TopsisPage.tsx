@@ -11,6 +11,7 @@ import {
   Square,
   Info,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatDateTime, formatNumber, formatRupiah } from '../lib/format';
@@ -42,6 +43,7 @@ interface CriterionRow {
   id: number;
   code: TopsisCriterionCode;
   name: string;
+  type?: 'benefit' | 'cost';
   originalType: 'benefit' | 'cost';
   calculationType: 'benefit' | 'cost';
   weight: number;
@@ -515,6 +517,54 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
     }
   };
 
+  const handleRecalculateRun = async () => {
+    if (!activeDetail || activeDetail.results.length < 2) return;
+    setRunningTopsis(true);
+    setFeedback(null);
+    try {
+      const baseTitle = activeDetail.run.title.replace(/\s*\(Hitung Ulang\)\s*$/i, '').trim();
+      const recalcCandidates = activeDetail.results.map((r) => ({
+        medicineId: r.medicineId,
+        medicinePlu: r.medicinePlu,
+        medicineName: r.medicineName,
+        unit: r.unit,
+        rawSales: r.rawSales,
+        rawStock: r.rawStock,
+        rawLeadTime: r.rawLeadTime,
+        rawExpiryMonths: r.rawExpiryMonths,
+        rawPurchasePrice: r.rawPurchasePrice,
+        rawStockRatio: r.rawStockRatio ?? 0,
+        rawTxFrequency: r.rawTxFrequency ?? 0,
+        rawMarginPercent: r.rawMarginPercent ?? 0,
+        rawCategoryCriticality: r.rawCategoryCriticality ?? 1,
+        rawSalesValue: r.rawSalesValue ?? 0,
+      }));
+      const res = await apiFetch<TopsisRunDetail>('/api/topsis/run', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `${baseTitle} (Hitung Ulang)`,
+          periodStart: activeDetail.run.periodStart,
+          periodEnd: activeDetail.run.periodEnd,
+          notes: `Hitung ulang dari Run #${activeDetail.run.id} dengan aturan TOPSIS Cost/Benefit murni (snapshot lama tetap tersimpan).`,
+          candidates: recalcCandidates,
+        }),
+      });
+      setActiveDetail(res);
+      setFeedback({
+        type: 'success',
+        text: `Hitung ulang selesai sebagai Run #${res.run.id} (${res.results.length} obat). Snapshot riwayat lama tidak ditimpa.`,
+      });
+      await loadRuns(false);
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menghitung ulang TOPSIS.',
+      });
+    } finally {
+      setRunningTopsis(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Tabs */}
@@ -548,16 +598,16 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
       <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3 text-xs text-sky-950">
         <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-bold">Catatan Metodologis 10 Kriteria TOPSIS (6 Benefit &amp; 4 Cost)</p>
+          <p className="font-bold">Aturan TOPSIS 10 Kriteria: Cost &amp; Benefit Murni</p>
           <p className="leading-relaxed text-sky-900">
-            Dari 10 kriteria (<strong>K1–K10</strong>), terdapat <strong>6 kriteria Benefit</strong>{' '}
-            (K1, K3, K7, K8, K9, K10) dan <strong>4 kriteria Cost</strong>:{' '}
-            <strong>K2 (Sisa Stok Fisik)</strong>, <strong>K4 (Masa Kedaluwarsa)</strong>,{' '}
-            <strong>K5 (Harga Beli)</strong>, dan <strong>K6 (Rasio Stok vs Minimum)</strong>.
-            Karena konversi skor 1–5 pada keempat kriteria Cost tersebut telah membalikkan nilai
-            terkecil/paling kritis menjadi skor tertinggi (5), maka pada matriks normalisasi
-            terbobot dan solusi ideal (A+ / A-), skornya diproses sebagai nilai prioritas{' '}
-            <strong>Benefit</strong> agar tidak terjadi pembalikan skor dua kali.
+            Dari 10 kriteria (<strong>K1–K10</strong>), <strong>6 kriteria Benefit</strong>{' '}
+            (K1, K3, K7, K8, K9, K10) diproses dengan <strong>A+ = MAX</strong> &amp;{' '}
+            <strong>A− = MIN</strong> (skor 5 paling ideal), sedangkan{' '}
+            <strong>4 kriteria Cost murni</strong>: <strong>K2 (Sisa Stok Fisik)</strong>,{' '}
+            <strong>K4 (Masa Kedaluwarsa)</strong>, <strong>K5 (Harga Beli)</strong>, dan{' '}
+            <strong>K6 (Rasio Stok vs Minimum)</strong> diproses langsung sebagai{' '}
+            <strong>COST</strong> dengan <strong>A+ = MIN</strong> &amp; <strong>A− = MAX</strong>{' '}
+            (skor 1 paling ideal) tanpa pembalikan skor.
           </p>
         </div>
       </div>
@@ -634,20 +684,27 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                   {loadingCriteria && criteria.length === 0 ? (
                     <TableRowsSkeleton cols={6} rows={10} />
                   ) : (
-                    criteria.map((c) => (
-                      <tr key={c.code}>
-                        <td className="py-2.5 px-4 font-mono font-bold text-sky-700">{c.code}</td>
-                        <td className="py-2.5 px-4 font-semibold text-slate-900">{c.name}</td>
-                        <td
-                          className={`py-2.5 px-4 uppercase font-semibold ${
-                            c.originalType === 'cost' ? 'text-amber-700' : 'text-sky-700'
-                          }`}
-                        >
-                          {c.originalType === 'cost' ? 'Cost' : 'Benefit'}
-                        </td>
-                        <td className="py-2.5 px-4 uppercase font-medium text-emerald-700">
-                          {c.calculationType === 'benefit' ? 'Benefit (Skor Konversi)' : 'Cost'}
-                        </td>
+                    criteria.map((c) => {
+                      const activeType = c.type ?? c.calculationType ?? c.originalType;
+                      const isCost = activeType === 'cost';
+                      return (
+                        <tr key={c.code}>
+                          <td className="py-2.5 px-4 font-mono font-bold text-sky-700">{c.code}</td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-900">{c.name}</td>
+                          <td
+                            className={`py-2.5 px-4 uppercase font-semibold ${
+                              isCost ? 'text-amber-700' : 'text-sky-700'
+                            }`}
+                          >
+                            {isCost ? 'Cost' : 'Benefit'}
+                          </td>
+                          <td
+                            className={`py-2.5 px-4 uppercase font-semibold ${
+                              isCost ? 'text-amber-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isCost ? 'Cost (A+ = MIN)' : 'Benefit (A+ = MAX)'}
+                          </td>
                         <td className="py-2.5 px-4 text-right tabular-nums">
                           {isAdmin ? (
                             <input
@@ -667,7 +724,8 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                         </td>
                         <td className="py-2.5 px-4 text-slate-500 max-w-md">{c.description}</td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -958,11 +1016,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                                     {isAdmin ? (
                                       <ScoreRuleTooltip
                                         title={`${code} — ${rule.name}`}
-                                        badgeText={
-                                          rule.originalType === 'cost'
-                                            ? 'COST → BENEFIT'
-                                            : 'BENEFIT'
-                                        }
+                                        badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
                                         content={evalRes.explanation}
                                         subtext={
                                           evalRes.isOverridden
@@ -1034,7 +1088,17 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                   </p>
                 </div>
 
-                <div className="no-print flex items-center gap-2 shrink-0">
+                <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRecalculateRun}
+                    disabled={runningTopsis}
+                    className="px-3.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Buat perhitungan baru dari obat yang sama memakai aturan Cost/Benefit murni tanpa menimpa riwayat lama"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${runningTopsis ? 'animate-spin' : ''}`} />
+                    <span>{runningTopsis ? 'Menghitung...' : 'Hitung Ulang'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => window.print()}
@@ -1182,9 +1246,7 @@ export function TopsisPage({ isActive = true }: { isActive?: boolean }) {
                                 {isAdmin ? (
                                   <ScoreRuleTooltip
                                     title={`${code} — ${rule.name}`}
-                                    badgeText={
-                                      rule.originalType === 'cost' ? 'COST → BENEFIT' : 'BENEFIT'
-                                    }
+                                    badgeText={rule.type === 'cost' ? 'COST' : 'BENEFIT'}
                                     content={
                                       evalRes.isOverridden
                                         ? `${rule.shortLabel}: ${evalRes.formattedValue} → aturan aktif ${evalRes.tierLabel} (Skor ${evalRes.autoScore}) · skor tersimpan = ${storedScore}`

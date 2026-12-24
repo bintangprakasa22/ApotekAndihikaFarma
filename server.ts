@@ -20,6 +20,7 @@ import { ensureDatabaseSeeded } from './src/db/seed.ts';
 import { AuthRequest, requireAuth, requireRole } from './src/middleware/auth.ts';
 import {
   calculateTopsis,
+  CRITERIA_SCORE_RULES,
   DEFAULT_TOPSIS_CRITERIA,
   getCategoryCriticalityScore,
   scoreK1Sales,
@@ -1096,7 +1097,19 @@ app.post('/api/notifications/read-all', requireAuth, async (_req: AuthRequest, r
 app.get('/api/topsis/criteria', requireAuth, async (_req: AuthRequest, res) => {
   try {
     await ensureDatabaseSeeded();
-    const rows = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const rawRows = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const rows = rawRows.map((row) => {
+      const rule = CRITERIA_SCORE_RULES[row.code as TopsisCriterionCode];
+      if (!rule) return row;
+      return {
+        ...row,
+        name: rule.name,
+        type: rule.type,
+        originalType: rule.type,
+        calculationType: rule.type,
+        description: rule.description,
+      };
+    });
     res.json(rows);
   } catch (error) {
     console.error('Error in GET /api/topsis/criteria:', error);
@@ -1143,7 +1156,19 @@ app.put('/api/topsis/criteria', requireAuth, requireRole('admin'), async (req: A
       details: { criteria: items },
     });
 
-    const updated = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const updatedRaw = sortCriteriaByCode(await db.select().from(topsisCriteria));
+    const updated = updatedRaw.map((row) => {
+      const rule = CRITERIA_SCORE_RULES[row.code as TopsisCriterionCode];
+      if (!rule) return row;
+      return {
+        ...row,
+        name: rule.name,
+        type: rule.type,
+        originalType: rule.type,
+        calculationType: rule.type,
+        description: rule.description,
+      };
+    });
     res.json(updated);
   } catch (error) {
     console.error('Error in PUT /api/topsis/criteria:', error);
@@ -1325,22 +1350,21 @@ app.post('/api/topsis/run', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const dbCriteria = sortCriteriaByCode(await db.select().from(topsisCriteria));
-    const dbCriteriaMap = new Map(
-      dbCriteria.map((c) => [
-        c.code as TopsisCriterionCode,
-        {
-          code: c.code as TopsisCriterionCode,
-          name: c.name,
-          originalType: c.originalType as 'benefit' | 'cost',
-          calculationType: c.calculationType as 'benefit' | 'cost',
-          weight: c.weight,
-          description: c.description,
-        },
-      ]),
+    const dbWeightMap = new Map(
+      dbCriteria.map((c) => [c.code as TopsisCriterionCode, c.weight]),
     );
-    const criteriaConfigs: TopsisCriterionConfig[] = DEFAULT_TOPSIS_CRITERIA.map(
-      (def) => dbCriteriaMap.get(def.code) || def,
-    );
+    const criteriaConfigs: TopsisCriterionConfig[] = DEFAULT_TOPSIS_CRITERIA.map((def) => {
+      const rule = CRITERIA_SCORE_RULES[def.code];
+      return {
+        code: def.code,
+        name: rule.name,
+        type: rule.type,
+        originalType: rule.type,
+        calculationType: rule.type,
+        weight: dbWeightMap.get(def.code) ?? def.weight,
+        description: rule.description,
+      };
+    });
 
     const seenMedIds = new Set<number>();
     const candidates: TopsisCandidateInput[] = [];

@@ -93,10 +93,10 @@ export function buildTopsisWorkbook(
     return {
       code: def.code,
       name: matched?.name ?? def.name,
-      originalType: matched?.originalType ?? def.originalType,
-      calculationType: matched?.calculationType ?? def.calculationType,
+      originalType: def.originalType,
+      calculationType: def.calculationType,
       weight: resolvedWeight,
-      description: matched?.description ?? def.description,
+      description: def.description,
     };
   });
 
@@ -242,11 +242,7 @@ export function buildTopsisWorkbook(
     setText(r, 0, c.code);
     setText(r, 1, c.name);
     setText(r, 2, c.originalType === 'cost' ? 'Cost' : 'Benefit');
-    setText(
-      r,
-      3,
-      c.calculationType === 'benefit' ? 'Benefit (Skor Konversi)' : 'Cost',
-    );
+    setText(r, 3, c.calculationType === 'cost' ? 'Cost' : 'Benefit');
     setNum(r, 4, c.weight, '0');
     setText(r, 5, c.description);
     addMerge(r, 5, r, kColEnd);
@@ -260,7 +256,7 @@ export function buildTopsisWorkbook(
   setText(
     critTotalRow,
     5,
-    'Catatan: K2, K4, K5, dan K6 berjenis asli Cost, namun skor konversi 1–5 sudah membalik nilai paling kritis menjadi skor tertinggi (5), sehingga diproses sebagai Benefit.',
+    'Catatan: Benefit (K1, K3, K7, K8, K9, K10) → A+ = MAX, A- = MIN. Cost murni (K2, K4, K5, K6) → A+ = MIN, A- = MAX.',
   );
   addMerge(critTotalRow, 5, critTotalRow, kColEnd);
 
@@ -411,7 +407,7 @@ export function buildTopsisWorkbook(
 
   const aPosRow = aHeaderRow + 1;
   setText(aPosRow, 0, 'A+');
-  setText(aPosRow, 1, 'Solusi Ideal Positif (MAX)');
+  setText(aPosRow, 1, 'Solusi Ideal Positif (MAX Benefit / MIN Cost)');
   addMerge(aPosRow, 1, aPosRow, 2);
   orderedCriteria.forEach((crit, j) => {
     const col = colLetter(kColStart + j);
@@ -427,7 +423,7 @@ export function buildTopsisWorkbook(
 
   const aNegRow = aPosRow + 1;
   setText(aNegRow, 0, 'A-');
-  setText(aNegRow, 1, 'Solusi Ideal Negatif (MIN)');
+  setText(aNegRow, 1, 'Solusi Ideal Negatif (MIN Benefit / MAX Cost)');
   addMerge(aNegRow, 1, aNegRow, 2);
   orderedCriteria.forEach((crit, j) => {
     const col = colLetter(kColStart + j);

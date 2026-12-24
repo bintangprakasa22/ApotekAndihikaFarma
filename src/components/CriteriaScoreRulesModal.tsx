@@ -37,11 +37,11 @@ export function CriteriaScoreRulesModal({
   const rules = useMemo(() => {
     const all = TOPSIS_CRITERIA_CODES.map((code) => CRITERIA_SCORE_RULES[code]);
     if (filter === 'all') return all;
-    return all.filter((r) => r.originalType === filter);
+    return all.filter((r) => r.type === filter);
   }, [filter]);
 
   const benefitCount = TOPSIS_CRITERIA_CODES.filter(
-    (code) => CRITERIA_SCORE_RULES[code].originalType === 'benefit',
+    (code) => CRITERIA_SCORE_RULES[code].type === 'benefit',
   ).length;
   const costCount = TOPSIS_CRITERIA_CODES.length - benefitCount;
 
@@ -75,16 +75,16 @@ export function CriteriaScoreRulesModal({
 
       <div className="p-5 space-y-4">
         {/* Methodological Callout */}
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
-          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <div className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-sky-950">
+          <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
           <div className="space-y-1 leading-relaxed">
-            <p className="font-bold">Prinsip Anti-Pembalikan Ganda (Benefit Skor Konversi)</p>
-            <p className="text-[11.5px] text-amber-900">
-              Seluruh 10 kriteria diproses di matriks TOPSIS sebagai{' '}
-              <strong>BENEFIT (SKOR KONVERSI)</strong>. Untuk 4 kriteria berjenis asli{' '}
-              <strong>COST</strong> (K2, K4, K5, K6), arah penilaian telah dibalik saat konversi ke
-              skala 1–5 sehingga <strong>skor 5 selalu mewakili kondisi paling mendesak/menguntungkan</strong>{' '}
-              secara prioritas pengadaan.
+            <p className="font-bold">Aturan Perhitungan TOPSIS Cost &amp; Benefit (Murni)</p>
+            <p className="text-[11.5px] text-sky-900">
+              Setiap kriteria diproses sesuai sifat aslinya di matriks TOPSIS tanpa pembalikan skor.{' '}
+              <strong>6 kriteria BENEFIT</strong> (K1, K3, K7, K8, K9, K10) memakai{' '}
+              <strong>A+ = MAX</strong> dan <strong>A− = MIN</strong> (skor 5 paling ideal),
+              sedangkan <strong>4 kriteria COST</strong> (K2, K4, K5, K6) memakai{' '}
+              <strong>A+ = MIN</strong> dan <strong>A− = MAX</strong> (skor 1 paling ideal).
             </p>
           </div>
         </div>
@@ -139,23 +139,21 @@ export function CriteriaScoreRulesModal({
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wide">
                   <th className="py-2.5 px-3 w-[56px]">Kode</th>
-                  <th className="py-2.5 px-3 w-[200px]">Kriteria &amp; Satuan</th>
-                  <th className="py-2.5 px-2.5 w-[74px] text-center">Asli</th>
-                  <th className="py-2.5 px-2.5 w-[86px] text-center">Matriks</th>
+                  <th className="py-2.5 px-3 w-[210px]">Kriteria &amp; Satuan</th>
+                  <th className="py-2.5 px-2.5 w-[90px] text-center">Tipe TOPSIS</th>
+                  <th className="py-2.5 px-2.5 w-[88px] text-center">Solusi A+</th>
                   <th className="py-2.5 px-2 w-[56px] text-right">W</th>
                   <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 1</th>
                   <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 2</th>
                   <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 3</th>
-                  <th className="py-2.5 px-2 text-center bg-sky-50/70 text-sky-800">Skor 4</th>
-                  <th className="py-2.5 px-2 text-center bg-emerald-50/80 text-emerald-800">
-                    Skor 5
-                  </th>
+                  <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 4</th>
+                  <th className="py-2.5 px-2 text-center bg-slate-100/70">Skor 5</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rules.map((r) => {
                   const activeWeight = weightMap.get(r.code) ?? r.defaultWeight;
-                  const isCost = r.originalType === 'cost';
+                  const isCost = r.type === 'cost';
                   const isWeightChanged = activeWeight !== r.defaultWeight;
                   return (
                     <tr key={r.code} className="hover:bg-slate-50/60 align-top">
@@ -185,9 +183,9 @@ export function CriteriaScoreRulesModal({
                           {isCost ? 'COST' : 'BENEFIT'}
                         </span>
                       </td>
-                      <td className="py-2.5 px-2.5 text-center">
-                        <span className="inline-block px-2 py-0.5 rounded font-bold text-[10px] uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          BENEFIT
+                      <td className="py-2.5 px-2.5 text-center font-mono text-[10px] font-bold">
+                        <span className={isCost ? 'text-amber-700' : 'text-emerald-700'}>
+                          {isCost ? 'MIN (y)' : 'MAX (y)'}
                         </span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
@@ -198,25 +196,26 @@ export function CriteriaScoreRulesModal({
                           </span>
                         )}
                       </td>
-                      {r.tiers.map((tier) => (
-                        <td
-                          key={tier.score}
-                          className={`py-2.5 px-2 text-center font-mono tabular-nums ${
-                            tier.score === 5
-                              ? 'bg-emerald-50/40 font-bold text-emerald-900'
-                              : tier.score === 4
-                                ? 'bg-sky-50/30 font-semibold text-sky-900'
+                      {r.tiers.map((tier) => {
+                        const isIdealTier = isCost ? tier.score === 1 : tier.score === 5;
+                        return (
+                          <td
+                            key={tier.score}
+                            className={`py-2.5 px-2 text-center font-mono tabular-nums ${
+                              isIdealTier
+                                ? 'bg-emerald-50/50 font-bold text-emerald-900'
                                 : 'text-slate-700'
-                          }`}
-                        >
-                          <span className="block whitespace-nowrap">{tier.label}</span>
-                          {tier.note && (
-                            <span className="block font-sans font-normal text-[9.5px] text-slate-500 mt-0.5">
-                              {tier.note}
-                            </span>
-                          )}
-                        </td>
-                      ))}
+                            }`}
+                          >
+                            <span className="block whitespace-nowrap">{tier.label}</span>
+                            {tier.note && (
+                              <span className="block font-sans font-normal text-[9.5px] text-slate-500 mt-0.5">
+                                {tier.note}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   );
                 })}
